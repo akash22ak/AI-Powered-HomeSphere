@@ -25,13 +25,13 @@ export default function Browse() {
   };
 
   useEffect(() => {
-    runSearch();
+    runSearch(filters);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); 
+  }, []); // run once on mount with the initial (empty) filters
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    runSearch(); 
+    runSearch(filters); // uses the CURRENT filters state, not a stale one
   };
 
   return (
