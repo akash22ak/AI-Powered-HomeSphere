@@ -1,0 +1,146 @@
+import enum
+from datetime import datetime
+
+from sqlalchemy import (
+    Column, Integer, String, Float, Boolean, ForeignKey, DateTime,
+    Enum, Text, UniqueConstraint
+)
+from sqlalchemy.orm import relationship
+
+from .database import Base
+
+
+class UserRole(str, enum.Enum):
+    buyer = "buyer"
+    seller = "seller"
+    agent = "agent"
+    admin = "admin"
+
+
+class ListingType(str, enum.Enum):
+    sale = "sale"
+    rent = "rent"
+
+
+class PropertyStatus(str, enum.Enum):
+    available = "available"
+    held = "held"
+    sold = "sold"
+    rented = "rented"
+
+
+class InterestStatus(str, enum.Enum):
+    pending = "pending"
+    contacted = "contacted"
+    closed = "closed"
+    rejected = "rejected"
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    user_id = Column(Integer, primary_key=True, index=True)
+    role = Column(Enum(UserRole), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    email = Column(String(150), unique=True, nullable=False, index=True)
+    phone = Column(String(20))
+    password_hash = Column(String(255), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    properties_owned = relationship("Property", back_populates="owner", foreign_keys="Property.owner_id")
+
+
+class Property(Base):
+    __tablename__ = "properties"
+
+    property_id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
+    listing_type = Column(Enum(ListingType), nullable=False, index=True)
+
+    city = Column(String(100), nullable=False, index=True)
+    locality = Column(String(150), index=True)
+    address = Column(String(255))
+
+    bhk = Column(Integer, index=True)
+    area_sqft = Column(Float)
+    property_type = Column(String(50))  # apartment / villa / independent_house / plot
+
+    status = Column(Enum(PropertyStatus), default=PropertyStatus.available, index=True)
+    description = Column(Text)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    owner = relationship("User", back_populates="properties_owned", foreign_keys=[owner_id])
+    sale_detail = relationship("SaleDetail", back_populates="property", uselist=False, cascade="all, delete-orphan")
+    rental_detail = relationship("RentalDetail", back_populates="property", uselist=False, cascade="all, delete-orphan")
+    agent_assignments = relationship("AgentAssignment", back_populates="property", cascade="all, delete-orphan")
+    interests = relationship("Interest", back_populates="property", cascade="all, delete-orphan")
+
+
+class SaleDetail(Base):
+    __tablename__ = "sale_details"
+
+    property_id = Column(Integer, ForeignKey("properties.property_id"), primary_key=True)
+    sale_price = Column(Float, nullable=False)
+    price_per_sqft = Column(Float)
+    year_of_construction = Column(Integer)
+
+    property = relationship("Property", back_populates="sale_detail")
+
+
+class RentalDetail(Base):
+    __tablename__ = "rental_details"
+
+    property_id = Column(Integer, ForeignKey("properties.property_id"), primary_key=True)
+    monthly_rent = Column(Float, nullable=False)
+    security_deposit = Column(Float)
+    furnishing_status = Column(String(30))  # unfurnished / semi_furnished / furnished
+    available_from = Column(DateTime)
+
+    property = relationship("Property", back_populates="rental_detail")
+
+
+class AgentAssignment(Base):
+    __tablename__ = "agent_assignments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    agent_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
+    property_id = Column(Integer, ForeignKey("properties.property_id"), nullable=False)
+
+    __table_args__ = (UniqueConstraint("agent_id", "property_id", name="uq_agent_property"),)
+
+    property = relationship("Property", back_populates="agent_assignments")
+    agent = relationship("User", foreign_keys=[agent_id])
+
+
+class Interest(Base):
+    __tablename__ = "interests"
+
+    interest_id = Column(Integer, primary_key=True, index=True)
+    buyer_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
+    property_id = Column(Integer, ForeignKey("properties.property_id"), nullable=False)
+    agent_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+    status = Column(Enum(InterestStatus), default=InterestStatus.pending, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    property = relationship("Property", back_populates="interests")
+    buyer = relationship("User", foreign_keys=[buyer_id])
+    agent = relationship("User", foreign_keys=[agent_id])
+
+
+class Transaction(Base):
+    __tablename__ = "transactions"
+
+    transaction_id = Column(Integer, primary_key=True, index=True)
+    property_id = Column(Integer, ForeignKey("properties.property_id"), nullable=False)
+    buyer_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
+    agent_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+
+    final_price = Column(Float, nullable=False)
+    transaction_type = Column(Enum(ListingType), nullable=False)
+    transaction_date = Column(DateTime, default=datetime.utcnow)
+
+    property = relationship("Property")
+    buyer = relationship("User", foreign_keys=[buyer_id])
+    agent = relationship("User", foreign_keys=[agent_id])

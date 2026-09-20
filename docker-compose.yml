@@ -1,0 +1,56 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: homesphere
+      POSTGRES_PASSWORD: homesphere
+      POSTGRES_DB: homesphere
+    ports:
+      - "5432:5432"
+    volumes:
+      - homesphere_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U homesphere"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend
+    environment:
+      DATABASE_URL: postgresql://homesphere:homesphere@db:5432/homesphere
+      JWT_SECRET_KEY: change-me-in-prod
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  seed:
+    build:
+      context: .
+      dockerfile: seed/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://homesphere:homesphere@db:5432/homesphere
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+    # This is a one-off job: run explicitly with `docker compose run --rm seed`
+    # rather than starting automatically on every `docker compose up`.
+    profiles: ["seed"]
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: http://localhost:8000
+    ports:
+      - "5173:80"
+    depends_on:
+      - api
+
+volumes:
+  homesphere_db_data:

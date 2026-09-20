@@ -1,0 +1,19 @@
+# Root & Environment files
+.env
+.env.example
+*.bat
+*.sh
+
+# OS specific
+.DS_Store
+Thumbs.db
+
+# Python & Backend specific
+backend/.venv/
+backend/venv/
+backend/env/
+backend/.uv/
+__pycache__/
+*.py[cod]
+*$py.class
+backend/.pytest_cache/
