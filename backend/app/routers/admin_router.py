@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth
 from ..database import get_db
-from .agent_router import OPEN_LEAD, assign_unassigned_listings
+from .agent_router import OPEN_LEAD, assign_unassigned_listings, rejected_leads
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -132,6 +132,14 @@ def review_listing(
     db.commit()
     db.refresh(prop)
     return prop
+
+
+@router.get("/interests/rejected", response_model=List[schemas.AdminClosedLeadOut])
+def all_rejected_leads(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
+):
+    return rejected_leads(db).options(joinedload(models.Interest.buyer), joinedload(models.Interest.agent)).all()
 
 
 @router.get("/transactions", response_model=List[schemas.AdminDealOut])

@@ -36,6 +36,43 @@ export const errorMessage = (err, fallback) => {
   return detail || fallback;
 };
 
+export const formatINR = (n) => new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(n);
+
+// "semi_furnished" → "Semi furnished"
+export const sentence = (value) => value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
+
+export const formatDate = (value) => new Date(value).toLocaleDateString("en-IN", { dateStyle: "medium" });
+
+// "2025-10-01" → "October 2025", without shifting across time zones.
+export const formatMonth = (value) =>
+  new Date(`${value}T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+
+const inUnits = (n) => {
+  const [size, unit] = n >= 1e7 ? [1e7, "Cr"] : n >= 1e5 ? [1e5, "Lac"] : [1, ""];
+  return { number: size === 1 ? formatINR(n) : String(Number((n / size).toFixed(2))), unit };
+};
+
+// 7095000 → "₹70.95 Lac"
+export const shortPrice = (n) => {
+  const { number, unit } = inUnits(n);
+  return `₹${number}${unit && ` ${unit}`}`;
+};
+
+export const priceRange = (low, high) => {
+  const [a, b] = [inUnits(low), inUnits(high)];
+  if (a.number === b.number && a.unit === b.unit) return shortPrice(low);
+  return a.unit === b.unit ? `₹${a.number} - ${b.number}${b.unit && ` ${b.unit}`}` : `${shortPrice(low)} - ${shortPrice(high)}`;
+};
+
+const TYPES = {
+  apartment: ["Flat", "Flats"], villa: ["Villa", "Villas"], independent_house: ["House", "Houses"], plot: ["Plot", "Plots"],
+};
+export const typePlural = (p) => TYPES[p.property_type]?.[1] || "Properties";
+
+// "3 BHK Flat"
+export const typeName = (p) =>
+  `${p.bhk && p.property_type !== "plot" ? `${p.bhk} BHK ` : ""}${TYPES[p.property_type]?.[0] || "Property"}`;
+
 // "3 BHK villa in Whitefield, Bangalore"
 export const propertyTitle = (p) => {
   const type = (p.property_type || "property").replaceAll("_", " ");
@@ -43,11 +80,18 @@ export const propertyTitle = (p) => {
   return `${size}${type} in ${[p.locality, p.city].filter(Boolean).join(", ")}`;
 };
 
+const amountOf = (p) => (p.listing_type === "sale" ? p.sale_detail?.sale_price : p.rental_detail?.monthly_rent);
+
 export const priceText = (p) => {
-  const amount = p.listing_type === "sale" ? p.sale_detail?.sale_price : p.rental_detail?.monthly_rent;
+  const amount = amountOf(p);
   if (amount == null) return "Price on request";
-  const rupees = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(amount);
-  return `₹${rupees}${p.listing_type === "rent" ? "/mo" : ""}`;
+  return `₹${formatINR(amount)}${p.listing_type === "rent" ? "/mo" : ""}`;
+};
+
+export const shortPriceText = (p) => {
+  const amount = amountOf(p);
+  if (amount == null) return "Price on request";
+  return `${shortPrice(amount)}${p.listing_type === "rent" ? "/mo" : ""}`;
 };
 
 export const photoUrl = (photo) => `${API_BASE_URL}${photo.url}`;
@@ -72,10 +116,23 @@ export const searchProperties = (params) => {
 };
 export const listCities = () => api.get("/properties/cities");
 export const getProperty = (id) => api.get(`/properties/${id}`);
+export const similarProperties = (id) => api.get(`/properties/${id}/similar`);
 export const createProperty = (payload) => api.post("/properties", payload);
 export const requestCall = (propertyId, payload) => api.post(`/properties/${propertyId}/interest`, payload);
 
+// ---------- Localities ----------
+export const getLocality = (city, locality) => api.get("/localities", { params: { city, locality } });
+export const saveReview = (payload) => api.post("/localities/reviews", payload);
+export const deleteReview = (id) => api.delete(`/localities/reviews/${id}`);
+
 // ---------- Seller ----------
+export const addFloorPlan = (id, { file, ...plan }) => {
+  const body = new FormData();
+  Object.entries(plan).forEach(([key, value]) => body.append(key, value));
+  if (file) body.append("file", file);
+  return api.post(`/seller/properties/${id}/floor-plans`, body);
+};
+export const deleteFloorPlan = (id, planId) => api.delete(`/seller/properties/${id}/floor-plans/${planId}`);
 export const sellerListings = () => api.get("/seller/properties");
 export const updateListing = (id, payload) => api.put(`/seller/properties/${id}`, payload);
 export const withdrawListing = (id) => api.post(`/seller/properties/${id}/withdraw`);
@@ -99,12 +156,14 @@ export const buyerInterests = () => api.get("/buyer/interests");
 // ---------- Agent ----------
 export const agentProperties = () => api.get("/agent/properties");
 export const agentInterests = () => api.get("/agent/interests");
-export const updateLead = (interestId, status) => api.patch(`/agent/interests/${interestId}`, { status });
+export const agentRejected = () => api.get("/agent/interests/rejected");
+export const updateLead = (interestId, status, reason) => api.patch(`/agent/interests/${interestId}`, { status, reason });
 export const answerVisit = (interestId, status) => api.patch(`/agent/interests/${interestId}/visit`, { status });
 export const agentDeals = () => api.get("/agent/transactions");
 export const finalizeTransaction = (payload) => api.post("/agent/transactions", payload);
 
 // ---------- Admin ----------
+export const adminRejected = () => api.get("/admin/interests/rejected");
 export const adminPendingListings = () => api.get("/admin/listings");
 export const adminReviewListing = (id, approve, note) => api.post(`/admin/listings/${id}/review`, { approve, note });
 export const adminListAgents = () => api.get("/admin/agents");

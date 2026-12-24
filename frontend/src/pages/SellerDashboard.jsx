@@ -2,22 +2,32 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ImagePlus, Pencil, Plus, X } from "lucide-react";
 import * as api from "../api/client";
+import { BASIC, LIFESTYLE } from "../amenities";
 import Badge from "../components/Badge";
 
 const MAX_PHOTOS = 10;
+const MAX_PLANS = 10;
+const MAX_HIGHLIGHTS = 5;
 
 const EMPTY = {
   listing_type: "sale", city: "", locality: "", address: "", bhk: 2, area_sqft: 1000,
   property_type: "apartment", description: "", sale_price: "", year_of_construction: "",
   monthly_rent: "", security_deposit: "", furnishing_status: "unfurnished",
+  project_name: "", builder_name: "", highlights: "", amenities: [], possession_status: "", possession_date: "",
+  rera_number: "", no_brokerage: false,
 };
 
-const toForm = (p) =>
-  Object.fromEntries(
+const toForm = (p) => ({
+  ...Object.fromEntries(
     Object.entries({ ...EMPTY, ...p, ...p.sale_detail, ...p.rental_detail })
       .filter(([key]) => key in EMPTY)
       .map(([key, value]) => [key, value ?? ""])
-  );
+  ),
+  highlights: p.highlights.join("\n"),
+  possession_date: p.possession_date?.slice(0, 7) || "", // the picker works in months
+});
+
+const lines = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 
 const number = (value) => (value === "" ? null : Number(value));
 
@@ -28,6 +38,10 @@ const toPayload = (form, original) => {
     city: form.city.trim(), locality: form.locality.trim(), address: form.address.trim(),
     bhk: plot ? null : number(form.bhk), area_sqft: number(form.area_sqft),
     property_type: form.property_type, description: form.description,
+    project_name: form.project_name, builder_name: form.builder_name, highlights: lines(form.highlights),
+    amenities: form.amenities, possession_status: form.possession_status || null,
+    possession_date: form.possession_date ? `${form.possession_date}-01` : null,
+    rera_number: form.rera_number, no_brokerage: form.no_brokerage,
   };
   if (form.listing_type === "sale") {
     payload.sale_detail = {
@@ -160,6 +174,8 @@ function ListingForm({ listing, onSaved, onCancel }) {
   const [form, setForm] = useState(listing ? toForm(listing) : EMPTY);
   const [photos, setPhotos] = useState(listing?.photos || []);
   const [files, setFiles] = useState([]);
+  const [plans, setPlans] = useState(listing?.floor_plans || []);
+  const [newPlans, setNewPlans] = useState([]);
   const [status, setStatus] = useState({ loading: false, error: "" });
   const picker = useRef(null);
 
@@ -187,8 +203,31 @@ function ListingForm({ listing, onSaved, onCancel }) {
     }
   };
 
+  const handleDeletePlan = async (plan) => {
+    if (!window.confirm("Delete this floor plan?")) return;
+    try {
+      const { data } = await api.deleteFloorPlan(listing.property_id, plan.plan_id);
+      setPlans(data.floor_plans);
+    } catch (err) {
+      setStatus({ loading: false, error: api.errorMessage(err, "Could not delete the floor plan.") });
+    }
+  };
+
+  const setPlan = (index, change) => setNewPlans(newPlans.map((p, i) => (i === index ? { ...p, ...change } : p)));
+
+  const toggleAmenity = (name) =>
+    setForm({
+      ...form,
+      amenities: form.amenities.includes(name) ? form.amenities.filter((a) => a !== name) : [...form.amenities, name],
+    });
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const highlights = lines(form.highlights);
+    if (highlights.length > MAX_HIGHLIGHTS || highlights.some((h) => h.length > 120)) {
+      setStatus({ loading: false, error: `Give up to ${MAX_HIGHLIGHTS} highlights, each under 120 characters.` });
+      return;
+    }
     setStatus({ loading: true, error: "" });
     let saved;
     try {
@@ -200,9 +239,12 @@ function ListingForm({ listing, onSaved, onCancel }) {
     }
     try {
       if (files.length) ({ data: saved } = await api.uploadPhotos(saved.property_id, files));
+      for (const { bedrooms, area_sqft, price, file } of plot ? [] : newPlans) {
+        ({ data: saved } = await api.addFloorPlan(saved.property_id, { bedrooms, area_sqft, price, file }));
+      }
     } catch (err) {
       // The listing itself is saved, so go back to the list rather than risk posting it twice.
-      onSaved({ type: "error", text: `Listing saved, but not the photos: ${api.errorMessage(err, "upload failed.")} Use Edit to add them again.` });
+      onSaved({ type: "error", text: `Listing saved, but not every photo or floor plan: ${api.errorMessage(err, "upload failed.")} Use Edit to add what's missing.` });
       return;
     }
     onSaved({ type: "success", text: saved.review_status === "pending" ? "Saved and sent for approval." : "Changes saved." });
@@ -298,6 +340,91 @@ function ListingForm({ listing, onSaved, onCancel }) {
             <input ref={picker} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={handlePick} />
           </div>
         </div>
+
+        <h2 className="pt-4 border-t border-slate-200 font-bold text-slate-800">
+          Property page details <span className="font-normal text-sm text-slate-400">(optional, but they help buyers decide)</span>
+        </h2>
+
+        <div className="grid sm:grid-cols-2 gap-4">
+          <Field label="Project or Building Name" value={form.project_name} onChange={set("project_name")} maxLength={150} />
+          <Field label="Builder" value={form.builder_name} onChange={set("builder_name")} maxLength={150} />
+          <Select
+            label="Possession" value={form.possession_status} onChange={set("possession_status")}
+            options={[["", "Not specified"], ["ready", "Ready to move"], ["under_construction", "Under construction"]]}
+          />
+          <Field
+            label={form.possession_status === "under_construction" ? "Possession By" : "Completed In"}
+            type="month" placeholder="YYYY-MM" pattern="[0-9]{4}-(0[1-9]|1[0-2])" value={form.possession_date} onChange={set("possession_date")}
+          />
+          <Field label="RERA Registration No." value={form.rera_number} onChange={set("rera_number")} maxLength={50} />
+          <label className="flex items-center gap-2 sm:mt-7 text-sm font-medium text-slate-600">
+            <input type="checkbox" checked={form.no_brokerage} onChange={(e) => setForm({ ...form, no_brokerage: e.target.checked })} className="w-4 h-4 accent-brand-600" />
+            No brokerage
+          </label>
+        </div>
+
+        <label className="block text-sm font-medium text-slate-600">
+          Why choose this property? <span className="font-normal text-slate-400">One point per line, up to {MAX_HIGHLIGHTS}</span>
+          <textarea
+            value={form.highlights}
+            onChange={set("highlights")}
+            rows={3}
+            placeholder={"Only 42 homes in the building\nFive minutes from the metro"}
+            className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal focus:outline-none focus:ring-2 focus:ring-brand-500"
+          />
+        </label>
+
+        <fieldset>
+          <legend className="text-sm font-medium text-slate-600 mb-2">Amenities</legend>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-1.5">
+            {[...BASIC.map((a) => a.name), ...LIFESTYLE.flatMap((g) => g.names)].map((name) => (
+              <label key={name} className="flex items-center gap-2 text-sm text-slate-600">
+                <input type="checkbox" checked={form.amenities.includes(name)} onChange={() => toggleAmenity(name)} className="w-4 h-4 accent-brand-600" />
+                {name}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        {!plot && (
+          <div>
+            <p className="text-sm font-medium text-slate-600 mb-2">Floor Plans ({plans.length + newPlans.length}/{MAX_PLANS})</p>
+            <div className="space-y-3">
+              {plans.map((plan) => (
+                <div key={plan.plan_id} className="flex items-center justify-between gap-3 text-sm bg-slate-50 rounded-lg px-3 py-2">
+                  <span>{plan.bedrooms} bedroom(s) · {plan.area_sqft} sqft · {api.shortPrice(plan.price)}{plan.url ? " · with drawing" : ""}</span>
+                  <button type="button" onClick={() => handleDeletePlan(plan)} className="text-rose-600 hover:underline">Delete</button>
+                </div>
+              ))}
+              {newPlans.map((plan, index) => (
+                <div key={plan.key} className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 rounded-lg p-3">
+                  <Field label="Bedrooms" type="number" min="1" max="20" required value={plan.bedrooms} onChange={(e) => setPlan(index, { bedrooms: e.target.value })} />
+                  <Field label="Plan Area (sqft)" type="number" min="1" step="any" required value={plan.area_sqft} onChange={(e) => setPlan(index, { area_sqft: e.target.value })} />
+                  <Field
+                    label={form.listing_type === "rent" ? "Plan Rent (₹)" : "Plan Price (₹)"}
+                    type="number" min="1" step="any" required value={plan.price} onChange={(e) => setPlan(index, { price: e.target.value })}
+                  />
+                  <label className="col-span-2 text-sm font-medium text-slate-600">
+                    Drawing (optional)
+                    <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setPlan(index, { file: e.target.files[0] })} className="mt-1.5 block w-full text-sm font-normal" />
+                  </label>
+                  <button type="button" onClick={() => setNewPlans(newPlans.filter((_, i) => i !== index))} className="self-end justify-self-end text-sm text-rose-600 hover:underline">
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+            {plans.length + newPlans.length < MAX_PLANS && (
+              <button
+                type="button"
+                onClick={() => setNewPlans([...newPlans, { key: Date.now(), bedrooms: form.bhk, area_sqft: form.area_sqft, price: "" }])}
+                className="mt-3 flex items-center gap-1.5 text-sm font-medium text-brand-700 hover:underline"
+              >
+                <Plus className="w-4 h-4" /> Add a floor plan
+              </button>
+            )}
+          </div>
+        )}
 
         {status.error && <p className="text-sm text-rose-600">{status.error}</p>}
 

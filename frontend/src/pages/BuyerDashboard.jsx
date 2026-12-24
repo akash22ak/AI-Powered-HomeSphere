@@ -4,10 +4,13 @@ import { CalendarClock } from "lucide-react";
 import * as api from "../api/client";
 import Badge from "../components/Badge";
 import PropertyCard from "../components/PropertyCard";
+import { useShortlist } from "../context/ShortlistContext";
 
 export default function BuyerDashboard() {
   const [interests, setInterests] = useState([]);
-  const [shortlist, setShortlist] = useState([]);
+  const [saved, setSaved] = useState([]);
+  const { ids } = useShortlist();
+  const shortlist = saved.filter((p) => ids.has(p.property_id)); // follows the hearts
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -16,21 +19,12 @@ export default function BuyerDashboard() {
     Promise.all([api.buyerInterests(), api.buyerShortlist(), api.buyerTransactions()])
       .then(([i, s, t]) => {
         setInterests(i.data);
-        setShortlist(s.data);
+        setSaved(s.data);
         setTransactions(t.data);
       })
       .catch((err) => setError(api.errorMessage(err, "Could not load your dashboard.")))
       .finally(() => setLoading(false));
   }, []);
-
-  const handleRemove = async (propertyId) => {
-    try {
-      await api.removeFromShortlist(propertyId);
-      setShortlist((list) => list.filter((p) => p.property_id !== propertyId));
-    } catch (err) {
-      setError(api.errorMessage(err, "Could not update your shortlist."));
-    }
-  };
 
   const replaceInterest = (updated) =>
     setInterests((list) => list.map((i) => (i.interest_id === updated.interest_id ? updated : i)));
@@ -67,15 +61,10 @@ export default function BuyerDashboard() {
         <h2 className="font-display font-bold text-slate-800 mb-3">Your Shortlist ({shortlist.length})</h2>
         <div className="grid sm:grid-cols-2 gap-5">
           {shortlist.map((p) => (
-            <div key={p.property_id}>
-              <PropertyCard property={p} />
-              <button onClick={() => handleRemove(p.property_id)} className="mt-2 text-sm text-slate-500 hover:text-rose-600">
-                Remove from shortlist
-              </button>
-            </div>
+            <PropertyCard key={p.property_id} property={p} />
           ))}
         </div>
-        {shortlist.length === 0 && <p className="text-slate-400 text-sm">Nothing saved yet — use the heart on a property's page.</p>}
+        {shortlist.length === 0 && <p className="text-slate-400 text-sm">Nothing saved yet — use the heart on any property.</p>}
       </section>
 
       <section>

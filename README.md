@@ -17,6 +17,11 @@ securely, on real seeded data.
 - Listing photos (up to 10), stored in `backend/uploads/` or wherever
   `UPLOAD_DIR` points. They are resized and stripped of metadata such as location.
 - Sellers can edit, take down and relist their properties.
+- Property pages with highlights, floor plans, amenities, possession and RERA details
+  (as given by the seller), similar properties, and locality averages.
+- Locality reviews written by buyers and sellers, one each per locality.
+- When a buyer doesn't go ahead, the agent records why; agents and admins keep the
+  buyer's details and the reason. The buyer isn't shown it.
 - Buyers can shortlist properties and request site visits, which the agent confirms.
 - Separate `sale_details` / `rental_details` tables (rent and sale are modeled
   as genuinely different flows, not one flag on a shared price column).
@@ -52,6 +57,7 @@ homesphere/
 │   │       ├── properties_router.py
 │   │       ├── agent_router.py
 │   │       ├── buyer_router.py
+│   │       ├── locality_router.py
 │   │       ├── seller_router.py
 │   │       └── admin_router.py
 │   ├── alembic/               # database migrations

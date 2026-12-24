@@ -1,8 +1,7 @@
-from datetime import datetime
 from typing import Literal, Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth
@@ -20,14 +19,7 @@ def create_property(
     """Starts out waiting for an admin; it gets an agent once it is approved."""
     prop = models.Property(
         owner_id=current_user.user_id,
-        listing_type=payload.listing_type,
-        city=payload.city,
-        locality=payload.locality,
-        address=payload.address,
-        bhk=payload.bhk,
-        area_sqft=payload.area_sqft,
-        property_type=payload.property_type,
-        description=payload.description,
+        **payload.model_dump(exclude={"sale_detail", "rental_detail"}),
     )
     db.add(prop)
     db.flush()  # get property_id before committing
@@ -151,6 +143,35 @@ def get_property(
     return prop
 
 
+@router.get("/{property_id}/similar", response_model=List[schemas.PropertyOut])
+def similar_properties(property_id: int, db: Session = Depends(get_db)):
+    """Available listings of the same kind in the same city, closest matches first."""
+    prop = db.get(models.Property, property_id)
+    if not prop:
+        raise HTTPException(status_code=404, detail="Property not found")
+
+    P = models.Property
+    return (
+        db.query(P)
+        .options(joinedload(P.sale_detail), joinedload(P.rental_detail))
+        .filter(
+            P.property_id != property_id,
+            P.city == prop.city,
+            P.listing_type == prop.listing_type,
+            P.status == models.PropertyStatus.available,
+            P.review_status == models.ReviewStatus.live,
+        )
+        .order_by(
+            case((P.locality == prop.locality, 0), else_=1),
+            case((P.property_type == prop.property_type, 0), else_=1),
+            func.abs(func.coalesce(P.bhk, 0) - (prop.bhk or 0)),
+            P.property_id.desc(),
+        )
+        .limit(8)
+        .all()
+    )
+
+
 def _can_view(prop: models.Property, viewer: Optional[models.User]) -> bool:
     """Anyone can see live listings; others only their seller, their agent and admins."""
     if prop.review_status == models.ReviewStatus.live:
@@ -177,10 +198,14 @@ def request_call(
 
     existing = (
         db.query(models.Interest)
-        .filter(models.Interest.property_id == property_id, models.Interest.buyer_id == current_user.user_id)
+        .filter(
+            models.Interest.property_id == property_id,
+            models.Interest.buyer_id == current_user.user_id,
+            models.Interest.status != models.InterestStatus.rejected,
+        )
         .first()
     )
-    if existing and existing.status != models.InterestStatus.rejected:
+    if existing:
         raise HTTPException(status_code=400, detail="You have already requested a call for this property")
 
     # Assign whichever agent currently manages this property, if any.
@@ -190,14 +215,14 @@ def request_call(
         .first()
     )
 
-    # Asking again after a rejection reopens the same request.
-    interest = existing or models.Interest(buyer_id=current_user.user_id, property_id=property_id)
-    interest.agent_id = assignment.agent_id if assignment else None
-    interest.contact_name = payload.name
-    interest.contact_phone = payload.phone
-    interest.status = models.InterestStatus.pending
-    interest.created_at = datetime.utcnow()
-    interest.visit_at = interest.visit_status = None
+    # Asking again after a rejection is a new request, so the old one keeps its reason.
+    interest = models.Interest(
+        buyer_id=current_user.user_id,
+        property_id=property_id,
+        agent_id=assignment.agent_id if assignment else None,
+        contact_name=payload.name,
+        contact_phone=payload.phone,
+    )
     db.add(interest)
     db.commit()
     db.refresh(interest)

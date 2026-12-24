@@ -91,7 +91,8 @@ def test_withdraw_rejects_leads_and_buyer_can_ask_again(client, account):
         db.commit()
     assert request_call(buyer, prop).status_code == 201
     assert len(agent.get("/agent/interests").json()) == 1
-    assert len(buyer.get("/buyer/interests").json()) == 1
+    assert {i["status"] for i in buyer.get("/buyer/interests").json()} == {"pending", "rejected"}
+    assert request_call(buyer, prop).status_code == 400
 
 
 def test_photos(client, account):
@@ -146,7 +147,8 @@ def test_lead_status_and_site_visit(account):
     # A new time needs confirming again.
     assert buyer.put(buyer_url, json={"visit_at": (when + timedelta(days=1)).isoformat()}).json()["visit_status"] == "requested"
 
-    assert agent.patch(agent_url, json={"status": "rejected"}).status_code == 200
+    assert agent.patch(agent_url, json={"status": "rejected"}).status_code == 422
+    assert agent.patch(agent_url, json={"status": "rejected", "reason": "Budget too low"}).status_code == 200
     assert agent.get("/agent/interests").json() == []
     assert buyer.put(buyer_url, json={"visit_at": when.isoformat()}).status_code == 400
 
@@ -179,3 +181,87 @@ def test_sort_and_pages(client, account):
     assert client.get("/properties", params={"sort": "price_low"}).status_code == 400
     assert page(page=1, page_size=2) + page(page=2, page_size=2) == ids[::-1]
     assert total(client, page_size=2) == 3
+
+
+def test_rejected_buyers_are_kept_with_a_reason(account):
+    admin, agent, other = account("admin", "root"), account("agent", "a"), account("agent", "a2")
+    seller, b1, b2, b3 = account("seller", "s"), account("buyer", "b1"), account("buyer", "b2"), account("buyer", "b3")
+    prop = post_listing(seller, SALE)
+    lead = request_call(b1, prop).json()["interest_id"]
+    agent.patch(f"/agent/interests/{lead}", json={"status": "rejected", "reason": "Budget too low"})
+    # Asking again must not wipe the earlier reason.
+    request_call(b1, prop)
+    request_call(b2, prop)
+    agent.post("/agent/transactions", json={"property_id": prop, "buyer_id": b2.id, "final_price": 5})
+
+    mine = agent.get("/agent/interests/rejected").json()
+    assert [r["close_reason"] for r in mine] == ["Property sold to another buyer", "Budget too low"]
+    assert (mine[1]["contact_name"], mine[1]["contact_phone"]) == ("Ravi", "9876543210")
+    assert other.get("/agent/interests/rejected").json() == []
+    full = admin.get("/admin/interests/rejected").json()
+    assert (full[1]["agent"]["name"], full[1]["buyer"]["email"]) == ("a", b1.email)
+    assert "close_reason" not in b1.get("/buyer/interests").json()[0]
+
+
+def test_page_details_and_floor_plans(client, account):
+    seller = account("seller", "s")
+    details = {
+        "project_name": "Lake View", "highlights": ["Near metro"], "amenities": ["Lift"], "no_brokerage": True,
+        "possession_status": "ready", "possession_date": "2025-10-01", "rera_number": " ",
+    }
+    prop = post_listing(seller, {**SALE, **details})
+    page = client.get(f"/properties/{prop}").json()
+    assert {k: page[k] for k in details} == {**details, "rera_number": None}
+    assert page["posted_by"] == "s"
+
+    url = f"/seller/properties/{prop}"
+    assert seller.put(url, json={**SALE, **details, "address": ""}).json()["review_status"] == "live"
+    assert seller.put(url, json={**SALE, "highlights": ["x"] * 6}).status_code == 422
+
+    plan = {"bedrooms": 3, "area_sqft": 1577.5, "price": 7095000}
+    assert seller.post(f"{url}/floor-plans", data={**plan, "price": 0}).status_code == 422
+    with_image = seller.post(f"{url}/floor-plans", data=plan, files=[("file", photo()[1])])
+    assert with_image.status_code == 201, with_image.text
+    assert with_image.json()["review_status"] == "pending"
+    saved = seller.post(f"{url}/floor-plans", data=plan).json()["floor_plans"]
+    assert client.get(saved[0]["url"]).status_code == 200
+    assert saved[1]["url"] is None
+    assert len(seller.delete(f"{url}/floor-plans/{saved[0]['plan_id']}").json()["floor_plans"]) == 1
+    assert client.get(saved[0]["url"]).status_code == 404
+
+
+def test_similar_properties(client, account):
+    seller = account("seller", "s")
+    here = {**SALE, "locality": "Kothrud"}
+    prop = post_listing(seller, here)
+    far = post_listing(seller, {**SALE, "locality": "Wakad"})
+    near = post_listing(seller, here)
+    post_listing(seller, {**here, "city": "Mumbai"})
+    post_listing(seller, here, live=False)
+    assert [p["property_id"] for p in client.get(f"/properties/{prop}/similar").json()] == [near, far]
+
+
+def test_locality_reviews(client, account):
+    seller, b1, b2 = account("seller", "s"), account("buyer", "b1"), account("buyer", "b2")
+    agent, admin = account("agent", "a"), account("admin", "root")
+    post_listing(seller, {**SALE, "locality": "Kothrud"})
+    where = {"city": "Pune", "locality": "Kothrud"}
+    empty = client.get("/localities", params=where).json()
+    assert (empty["rating"], empty["reviews"], empty["listings_for_sale"], empty["avg_price_per_sqft"]) == (None, [], 1, 5000)
+
+    marks = {"connectivity": 5, "lifestyle": 4, "safety": 4, "green_area": 3}
+    body = {"city": "pune", "locality": "kothrud", **marks, "likes": ["Good roads"], "comment": "Nice"}
+    assert client.post("/localities/reviews", json=body).status_code == 401
+    assert agent.post("/localities/reviews", json=body).status_code == 403
+    assert b1.post("/localities/reviews", json={**body, "safety": 6}).status_code == 422
+    assert b1.post("/localities/reviews", json={**body, "locality": "Nowhere"}).status_code == 404
+    first = b1.post("/localities/reviews", json=body).json()["review_id"]
+    assert b1.post("/localities/reviews", json={**body, "comment": "Still nice"}).json()["review_id"] == first
+    b2.post("/localities/reviews", json={**body, **dict.fromkeys(marks, 2), "likes": [], "dislikes": ["Traffic"]})
+
+    got = client.get("/localities", params=where).json()
+    assert (got["rating"], got["features"]["connectivity"], got["stars"]) == (3.0, 3.5, {"2": 1, "4": 1})
+    assert (got["likes"], got["dislikes"]) == ([{"tag": "Good roads", "count": 1}], [{"tag": "Traffic", "count": 1}])
+    assert b2.delete(f"/localities/reviews/{first}").status_code == 403
+    assert admin.delete(f"/localities/reviews/{first}").status_code == 204
+    assert len(client.get("/localities", params=where).json()["reviews"]) == 1

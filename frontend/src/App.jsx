@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
+import { ShortlistProvider } from "./context/ShortlistContext";
 import ProtectedRoute from "./components/ProtectedRoute";
 import Navbar from "./components/Navbar";
 
@@ -16,6 +17,7 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <ShortlistProvider>
         <div className="min-h-screen flex flex-col">
           <Navbar />
           <main className="flex-1">
@@ -60,6 +62,7 @@ export default function App() {
             </Routes>
           </main>
         </div>
+        </ShortlistProvider>
       </BrowserRouter>
     </AuthProvider>
   );

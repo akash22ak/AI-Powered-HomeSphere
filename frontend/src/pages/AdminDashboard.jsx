@@ -7,6 +7,7 @@ export default function AdminDashboard() {
   const [agents, setAgents] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [listings, setListings] = useState([]);
+  const [rejected, setRejected] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const [addForm, setAddForm] = useState({ name: "", email: "", phone: "", password: "" });
@@ -17,10 +18,13 @@ export default function AdminDashboard() {
   const [removeStatus, setRemoveStatus] = useState({ loading: false, error: "" });
 
   const load = async () => {
-    const [a, t, l] = await Promise.all([api.adminListAgents(), api.adminAllTransactions(), api.adminPendingListings()]);
+    const [a, t, l, r] = await Promise.all([
+      api.adminListAgents(), api.adminAllTransactions(), api.adminPendingListings(), api.adminRejected(),
+    ]);
     setAgents(a.data);
     setTransactions(t.data);
     setListings(l.data);
+    setRejected(r.data);
     setLoading(false);
   };
 
@@ -152,6 +156,37 @@ export default function AdminDashboard() {
           {transactions.length === 0 && <p className="p-4 text-slate-400 text-sm">No transactions yet.</p>}
         </div>
       </section>
+
+      <section className="mt-10">
+        <h2 className="font-display font-bold text-slate-800 mb-3">Buyers Not Going Ahead ({rejected.length})</h2>
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-slate-500">
+              <tr>
+                {["Buyer", "Property", "Agent", "Reason", "Requested", "Closed"].map((h) => (
+                  <th key={h} className="text-left px-4 py-3">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rejected.map((r) => (
+                <tr key={r.interest_id} className="border-t border-slate-100 align-top">
+                  <Person name={r.contact_name || r.buyer.name} phone={r.contact_phone} email={r.buyer.email} />
+                  <td className="px-4 py-3 min-w-48">
+                    {api.propertyTitle(r.property)}
+                    <span className="block text-xs text-slate-400">Property #{r.property.property_id}</span>
+                  </td>
+                  <Person {...(r.agent || { name: "—" })} />
+                  <td className="px-4 py-3 min-w-40">{r.close_reason || "No reason recorded"}</td>
+                  <td className="px-4 py-3 whitespace-nowrap">{api.formatDate(r.created_at)}</td>
+                  <td className="px-4 py-3 whitespace-nowrap">{r.closed_at ? api.formatDate(r.closed_at) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {rejected.length === 0 && <p className="p-4 text-slate-400 text-sm">Nobody so far.</p>}
+        </div>
+      </section>
     </div>
   );
 }
@@ -177,6 +212,7 @@ function ReviewCard({ property, onDone }) {
           <Link to={`/property/${property.property_id}`} className="font-semibold text-slate-800 hover:underline">
             {api.propertyTitle(property)}
           </Link>
+          <span className="ml-2 text-xs text-slate-400">open to preview the full page</span>
           <p className="text-sm text-slate-500">
             {api.priceText(property)} · For {property.listing_type} · {property.area_sqft ?? "—"} sqft
           </p>

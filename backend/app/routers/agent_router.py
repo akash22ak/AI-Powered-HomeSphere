@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -86,6 +87,29 @@ def my_interest_queue(
     )
 
 
+def reject_lead(lead: models.Interest, reason: str) -> None:
+    lead.status = models.InterestStatus.rejected
+    lead.close_reason = reason
+    lead.closed_at = datetime.utcnow()
+
+
+def rejected_leads(db: Session):
+    return (
+        db.query(models.Interest)
+        .options(joinedload(models.Interest.property))
+        .filter(models.Interest.status == models.InterestStatus.rejected)
+        .order_by(func.coalesce(models.Interest.closed_at, models.Interest.created_at).desc())
+    )
+
+
+@router.get("/interests/rejected", response_model=List[schemas.ClosedLeadOut])
+def my_rejected_leads(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.agent)),
+):
+    return rejected_leads(db).filter(models.Interest.agent_id == current_user.user_id).all()
+
+
 def _my_open_lead(interest_id: int, db: Session, agent: models.User) -> models.Interest:
     lead = (
         db.query(models.Interest)
@@ -107,7 +131,10 @@ def update_lead(
     current_user: models.User = Depends(auth.require_role(models.UserRole.agent)),
 ):
     lead = _my_open_lead(interest_id, db, current_user)
-    lead.status = models.InterestStatus(payload.status)
+    if payload.status == models.InterestStatus.rejected:
+        reject_lead(lead, payload.reason)
+    else:
+        lead.status = models.InterestStatus.contacted
     db.commit()
     return lead
 
@@ -185,7 +212,11 @@ def finalize_transaction(
 
     # The winning lead is closed; everyone else's is rejected.
     for lead in open_leads:
-        lead.status = models.InterestStatus.closed if lead is winner else models.InterestStatus.rejected
+        if lead is winner:
+            lead.status = models.InterestStatus.closed
+            lead.closed_at = datetime.utcnow()
+        else:
+            reject_lead(lead, f"Property {prop.status.value} to another buyer")
 
     db.commit()
     db.refresh(txn)

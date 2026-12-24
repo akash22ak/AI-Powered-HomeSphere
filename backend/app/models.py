@@ -2,8 +2,8 @@ import enum
 from datetime import datetime
 
 from sqlalchemy import (
-    Column, Integer, String, Float, Boolean, ForeignKey, DateTime,
-    Enum, Text, UniqueConstraint, true
+    Column, Integer, String, Float, Boolean, ForeignKey, Date, DateTime,
+    Enum, JSON, Text, UniqueConstraint, false, true
 )
 from sqlalchemy.orm import relationship
 
@@ -83,6 +83,16 @@ class Property(Base):
     status = Column(Enum(PropertyStatus), default=PropertyStatus.available, index=True)
     description = Column(Text)
 
+    # Shown on the property page; all optional.
+    project_name = Column(String(150))
+    builder_name = Column(String(150))
+    highlights = Column(JSON, nullable=False, default=list, server_default="[]")
+    amenities = Column(JSON, nullable=False, default=list, server_default="[]")
+    possession_status = Column(String(20))  # ready / under_construction
+    possession_date = Column(Date)
+    rera_number = Column(String(50))  # as given by the seller, not checked with RERA
+    no_brokerage = Column(Boolean, nullable=False, default=False, server_default=false())
+
     review_status = Column(
         Enum(ReviewStatus, native_enum=False, length=20),
         nullable=False, default=ReviewStatus.pending, server_default="pending", index=True,
@@ -92,7 +102,7 @@ class Property(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    owner = relationship("User", back_populates="properties_owned", foreign_keys=[owner_id])
+    owner = relationship("User", back_populates="properties_owned", foreign_keys=[owner_id], lazy="selectin")
     sale_detail = relationship("SaleDetail", back_populates="property", uselist=False, cascade="all, delete-orphan")
     rental_detail = relationship("RentalDetail", back_populates="property", uselist=False, cascade="all, delete-orphan")
     agent_assignments = relationship("AgentAssignment", back_populates="property", cascade="all, delete-orphan")
@@ -100,6 +110,13 @@ class Property(Base):
     photos = relationship(
         "PropertyPhoto", cascade="all, delete-orphan", order_by="PropertyPhoto.photo_id", lazy="selectin"
     )
+    floor_plans = relationship(
+        "FloorPlan", cascade="all, delete-orphan", order_by="FloorPlan.plan_id", lazy="selectin"
+    )
+
+    @property
+    def posted_by(self) -> str:
+        return self.owner.name
 
 
 class PropertyPhoto(Base):
@@ -112,6 +129,50 @@ class PropertyPhoto(Base):
     @property
     def url(self) -> str:
         return f"/uploads/{self.filename}"
+
+
+class FloorPlan(Base):
+    __tablename__ = "floor_plans"
+
+    plan_id = Column(Integer, primary_key=True)
+    property_id = Column(Integer, ForeignKey("properties.property_id"), nullable=False, index=True)
+    bedrooms = Column(Integer, nullable=False)
+    area_sqft = Column(Float, nullable=False)
+    price = Column(Float, nullable=False)  # monthly rent on a rental
+    filename = Column(String(60))
+
+    @property
+    def url(self):
+        return f"/uploads/{self.filename}" if self.filename else None
+
+
+class LocalityReview(Base):
+    __tablename__ = "locality_reviews"
+
+    review_id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
+    city = Column(String(100), nullable=False, index=True)
+    locality = Column(String(150), nullable=False, index=True)
+    connectivity = Column(Integer, nullable=False)
+    lifestyle = Column(Integer, nullable=False)
+    safety = Column(Integer, nullable=False)
+    green_area = Column(Integer, nullable=False)
+    likes = Column(JSON, nullable=False, default=list)
+    dislikes = Column(JSON, nullable=False, default=list)
+    comment = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (UniqueConstraint("user_id", "city", "locality", name="uq_review_user_locality"),)
+
+    user = relationship("User", lazy="selectin")
+
+    @property
+    def rating(self) -> float:
+        return (self.connectivity + self.lifestyle + self.safety + self.green_area) / 4
+
+    @property
+    def reviewer(self) -> str:
+        return self.user.name
 
 
 class Shortlist(Base):
@@ -169,6 +230,8 @@ class Interest(Base):
     contact_name = Column(String(120))
     contact_phone = Column(String(20))
     status = Column(Enum(InterestStatus), default=InterestStatus.pending, index=True)
+    close_reason = Column(String(300))  # why it was rejected; for agents and admins only
+    closed_at = Column(DateTime)
     visit_at = Column(DateTime)  # UTC
     visit_status = Column(Enum(VisitStatus, native_enum=False, length=20))
     created_at = Column(DateTime, default=datetime.utcnow)

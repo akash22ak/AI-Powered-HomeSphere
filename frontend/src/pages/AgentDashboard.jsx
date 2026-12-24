@@ -3,20 +3,29 @@ import { CalendarClock, Phone } from "lucide-react";
 import * as api from "../api/client";
 import Badge from "../components/Badge";
 
+const REASONS = [
+  "Budget too low", "Didn't like the property", "Bought or rented elsewhere", "Not reachable", "Changed their mind", "Other",
+];
+
 export default function AgentDashboard() {
   const [properties, setProperties] = useState([]);
   const [interests, setInterests] = useState([]);
   const [deals, setDeals] = useState([]);
+  const [rejected, setRejected] = useState([]);
+  const [rejecting, setRejecting] = useState(null); // the request whose reason is being asked
   const [loading, setLoading] = useState(true);
   const [dealForm, setDealForm] = useState({});
   const [finalizing, setFinalizing] = useState(null);
   const [message, setMessage] = useState({ type: "", text: "" });
 
   const load = async () => {
-    const [p, i, d] = await Promise.all([api.agentProperties(), api.agentInterests(), api.agentDeals()]);
+    const [p, i, d, r] = await Promise.all([
+      api.agentProperties(), api.agentInterests(), api.agentDeals(), api.agentRejected(),
+    ]);
     setProperties(p.data);
     setInterests(i.data);
     setDeals(d.data);
+    setRejected(r.data);
     setLoading(false);
   };
 
@@ -41,10 +50,9 @@ export default function AgentDashboard() {
     }
   };
 
-  const handleReject = (i) => {
-    if (window.confirm(`Mark ${i.contact_name || "this buyer"} as not going ahead? They'll leave your list.`)) {
-      update(() => api.updateLead(i.interest_id, "rejected"), "Request closed.");
-    }
+  const handleReject = async (interestId, reason) => {
+    await update(() => api.updateLead(interestId, "rejected", reason), "Saved under Buyers Not Going Ahead.");
+    setRejecting(null);
   };
 
   const handleFinalize = async (interest) => {
@@ -117,7 +125,7 @@ export default function AgentDashboard() {
                             Mark contacted
                           </button>
                         )}
-                        <button onClick={() => handleReject(i)} className="text-rose-600 hover:underline">Not going ahead</button>
+                        <button onClick={() => setRejecting(i.interest_id)} className="text-rose-600 hover:underline">Not going ahead</button>
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-3 items-end">
@@ -138,6 +146,13 @@ export default function AgentDashboard() {
                         {finalizing === i.interest_id ? "Finalizing…" : "Finalize Deal"}
                       </button>
                     </div>
+                    {rejecting === i.interest_id && (
+                      <RejectForm
+                        name={i.contact_name || "this buyer"}
+                        onSave={(reason) => handleReject(i.interest_id, reason)}
+                        onCancel={() => setRejecting(null)}
+                      />
+                    )}
                     {i.visit_status && (
                       <div className="w-full flex flex-wrap items-center gap-x-4 gap-y-1 text-sm bg-slate-50 rounded-lg px-3 py-2">
                         <span className="flex items-center gap-2 text-slate-700">
@@ -205,6 +220,72 @@ export default function AgentDashboard() {
           {deals.length === 0 && <p className="text-slate-400 text-sm">No closed deals yet.</p>}
         </div>
       </section>
+
+      <section className="mt-10">
+        <h2 className="font-display font-bold text-slate-800 mb-3">Buyers Not Going Ahead ({rejected.length})</h2>
+        <div className="space-y-3">
+          {rejected.map((r) => (
+            <div key={r.interest_id} className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap gap-x-6 gap-y-2 justify-between">
+              <div>
+                <p className="font-semibold text-slate-800">{r.contact_name || "Buyer"}</p>
+                {r.contact_phone && <a href={`tel:${r.contact_phone}`} className="text-sm text-brand-700 hover:underline">{r.contact_phone}</a>}
+                <p className="text-sm text-slate-500">{api.propertyTitle(r.property)}</p>
+              </div>
+              <div className="sm:text-right text-sm">
+                <p className="font-medium text-slate-700">{r.close_reason || "No reason recorded"}</p>
+                {r.closed_at && <p className="text-xs text-slate-400">{api.formatDate(r.closed_at)}</p>}
+              </div>
+            </div>
+          ))}
+          {rejected.length === 0 && <p className="text-slate-400 text-sm">Nobody so far.</p>}
+        </div>
+      </section>
     </div>
+  );
+}
+
+function RejectForm({ name, onSave, onCancel }) {
+  const [reason, setReason] = useState("");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const other = reason === "Other";
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    const extra = note.trim();
+    await onSave(other ? extra : [reason, extra].filter(Boolean).join(" — "));
+    setSaving(false);
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="w-full bg-rose-50 rounded-lg p-4 flex flex-wrap items-end gap-3 text-sm">
+      <label className="text-slate-700">
+        Why is {name} not going ahead?
+        <select
+          required
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          className="mt-1 block w-60 rounded-lg border border-slate-300 bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
+        >
+          <option value="">Choose a reason…</option>
+          {REASONS.map((r) => <option key={r}>{r}</option>)}
+        </select>
+      </label>
+      <label className="flex-1 min-w-52 text-slate-700">
+        {other ? "Reason" : "Details (optional)"}
+        <input
+          required={other}
+          pattern={other ? ".*\\S.*" : undefined}
+          title="Type the reason"
+          maxLength={240}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
+        />
+      </label>
+      <button type="submit" disabled={saving} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 disabled:opacity-60">Save</button>
+      <button type="button" onClick={onCancel} className="px-3 py-2 text-slate-600 hover:text-slate-900">Cancel</button>
+    </form>
   );
 }

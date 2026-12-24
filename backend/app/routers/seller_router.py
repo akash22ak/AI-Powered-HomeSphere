@@ -2,21 +2,22 @@ import io
 import os
 import uuid
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from PIL import Image, ImageOps
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth
 from ..database import get_db
-from .agent_router import OPEN_LEAD, OPEN_LISTING
+from .agent_router import OPEN_LEAD, OPEN_LISTING, reject_lead
 
 router = APIRouter(prefix="/seller/properties", tags=["seller"])
 
 UPLOAD_DIR = os.getenv("UPLOAD_DIR") or str(Path(__file__).resolve().parents[2] / "uploads")
 MAX_PHOTOS = 10
+MAX_FLOOR_PLANS = 10
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 Image.MAX_IMAGE_PIXELS = 50_000_000  # Pillow refuses anything over twice this
 
@@ -93,7 +94,7 @@ def edit_listing(
 
     def apply(target, values):
         for key, value in values.items():
-            if getattr(target, key) != value:
+            if (getattr(target, key) or None) != (value or None):  # "" and None both mean not given
                 setattr(target, key, value)
                 changed.add(key)
 
@@ -119,7 +120,7 @@ def withdraw_listing(
     prop.review_note = None
     for lead in prop.interests:
         if lead.status in OPEN_LEAD:
-            lead.status = models.InterestStatus.rejected
+            reject_lead(lead, "Listing taken down by the seller")
     return _saved(prop, db)
 
 
@@ -146,11 +147,15 @@ def add_photos(
 
     images = [_clean_photo(f) for f in files]  # check them all before saving any
     for data in images:
-        filename = f"{uuid.uuid4().hex}.jpg"
-        (Path(UPLOAD_DIR) / filename).write_bytes(data)
-        prop.photos.append(models.PropertyPhoto(filename=filename))
+        prop.photos.append(models.PropertyPhoto(filename=_store(data)))
     _send_for_review(prop)
     return _saved(prop, db)
+
+
+def _store(data: bytes) -> str:
+    filename = f"{uuid.uuid4().hex}.jpg"
+    (Path(UPLOAD_DIR) / filename).write_bytes(data)
+    return filename
 
 
 def _clean_photo(upload: UploadFile) -> bytes:
@@ -186,4 +191,43 @@ def delete_photo(
     prop.photos.remove(photo)
     result = _saved(prop, db)
     (Path(UPLOAD_DIR) / photo.filename).unlink(missing_ok=True)
+    return result
+
+
+@router.post("/{property_id}/floor-plans", response_model=schemas.SellerPropertyOut, status_code=status.HTTP_201_CREATED)
+def add_floor_plan(
+    property_id: int,
+    bedrooms: int = Form(ge=1, le=20),
+    area_sqft: float = Form(gt=0),
+    price: float = Form(gt=0),
+    file: Optional[UploadFile] = File(default=None),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(seller_only),
+):
+    prop = _my_listing(property_id, db, current_user)
+    if len(prop.floor_plans) >= MAX_FLOOR_PLANS:
+        raise HTTPException(status_code=400, detail=f"A listing can have up to {MAX_FLOOR_PLANS} floor plans")
+    filename = _store(_clean_photo(file)) if file else None
+    prop.floor_plans.append(
+        models.FloorPlan(bedrooms=bedrooms, area_sqft=area_sqft, price=price, filename=filename)
+    )
+    _send_for_review(prop)
+    return _saved(prop, db)
+
+
+@router.delete("/{property_id}/floor-plans/{plan_id}", response_model=schemas.SellerPropertyOut)
+def delete_floor_plan(
+    property_id: int,
+    plan_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(seller_only),
+):
+    prop = _my_listing(property_id, db, current_user)
+    plan = next((p for p in prop.floor_plans if p.plan_id == plan_id), None)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Floor plan not found")
+    prop.floor_plans.remove(plan)
+    result = _saved(prop, db)
+    if plan.filename:
+        (Path(UPLOAD_DIR) / plan.filename).unlink(missing_ok=True)
     return result

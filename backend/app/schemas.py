@@ -1,12 +1,21 @@
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, Literal, Optional, List
-from pydantic import AfterValidator, AwareDatetime, BaseModel, EmailStr, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, EmailStr, ConfigDict, Field, field_validator, model_validator
 
 from .models import UserRole, ListingType, PropertyStatus, InterestStatus, ReviewStatus, VisitStatus
 
 # The database stores UTC without saying so; label it, or browsers read it as local time.
 UTCDateTime = Annotated[datetime, AfterValidator(lambda d: d if d.tzinfo else d.replace(tzinfo=timezone.utc))]
+
+
+# Blank form fields are stored as "not given".
+def _blank_to_none(value):
+    return (value.strip() or None) if isinstance(value, str) else value
+
+
+def OptionalText(max_length: int):
+    return Annotated[Optional[Annotated[str, Field(max_length=max_length)]], BeforeValidator(_blank_to_none)]
 
 
 # ---------- Auth / Users ----------
@@ -62,12 +71,21 @@ class RentalDetailIn(BaseModel):
 class PropertyCreate(BaseModel):
     listing_type: ListingType
     city: str = Field(min_length=1, max_length=100)
-    locality: Optional[str] = Field(default=None, max_length=150)
-    address: Optional[str] = Field(default=None, max_length=255)
+    locality: OptionalText(150) = None
+    address: OptionalText(255) = None
     bhk: Optional[int] = Field(default=None, ge=1, le=20)
     area_sqft: Optional[float] = Field(default=None, gt=0)
     property_type: Optional[str] = None
-    description: Optional[str] = None
+    description: OptionalText(5000) = None
+
+    project_name: OptionalText(150) = None
+    builder_name: OptionalText(150) = None
+    highlights: List[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default=[], max_length=5)
+    amenities: List[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default=[], max_length=50)
+    possession_status: Optional[Literal["ready", "under_construction"]] = None
+    possession_date: Optional[date] = None
+    rera_number: OptionalText(50) = None
+    no_brokerage: bool = False
 
     sale_detail: Optional[SaleDetailIn] = None
     rental_detail: Optional[RentalDetailIn] = None
@@ -101,6 +119,15 @@ class PhotoOut(BaseModel):
     url: str
 
 
+class FloorPlanOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    plan_id: int
+    bedrooms: int
+    area_sqft: float
+    price: float
+    url: Optional[str] = None
+
+
 class PropertyOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     property_id: int
@@ -116,7 +143,17 @@ class PropertyOut(BaseModel):
     review_status: ReviewStatus
     description: Optional[str] = None
     created_at: UTCDateTime
+    posted_by: str
+    project_name: Optional[str] = None
+    builder_name: Optional[str] = None
+    highlights: List[str] = []
+    amenities: List[str] = []
+    possession_status: Optional[str] = None
+    possession_date: Optional[date] = None
+    rera_number: Optional[str] = None
+    no_brokerage: bool = False
     photos: List[PhotoOut] = []
+    floor_plans: List[FloorPlanOut] = []
 
     sale_detail: Optional[SaleDetailOut] = None
     rental_detail: Optional[RentalDetailOut] = None
@@ -197,6 +234,30 @@ class InterestOut(BaseModel):
 
 class LeadUpdate(BaseModel):
     status: Literal[InterestStatus.contacted, InterestStatus.rejected]
+    reason: OptionalText(300) = None
+
+    @model_validator(mode="after")
+    def reason_when_rejecting(self):
+        if self.status == InterestStatus.rejected and not self.reason:
+            raise ValueError("Give a reason for not going ahead")
+        return self
+
+
+class ClosedLeadOut(BaseModel):
+    """A buyer who didn't go ahead. The reason is not shown to the buyer."""
+    model_config = ConfigDict(from_attributes=True)
+    interest_id: int
+    contact_name: Optional[str] = None
+    contact_phone: Optional[str] = None
+    close_reason: Optional[str] = None
+    created_at: UTCDateTime
+    closed_at: Optional[UTCDateTime] = None
+    property: PropertySummary
+
+
+class AdminClosedLeadOut(ClosedLeadOut):
+    buyer: UserOut
+    agent: Optional[UserOut] = None
 
 
 class VisitRequest(BaseModel):
@@ -255,3 +316,56 @@ class AdminDealOut(TransactionOut):
 class AgentAssignmentCreate(BaseModel):
     agent_id: int
     property_id: int
+
+
+# ---------- Locality reviews ----------
+
+Rating = Annotated[int, Field(ge=1, le=5)]
+Tags = Annotated[List[Annotated[str, Field(min_length=1, max_length=60)]], Field(max_length=10)]
+
+
+class ReviewCreate(BaseModel):
+    city: str
+    locality: str
+    connectivity: Rating
+    lifestyle: Rating
+    safety: Rating
+    green_area: Rating
+    likes: Tags = []
+    dislikes: Tags = []
+    comment: OptionalText(1000) = None
+
+
+class ReviewOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    review_id: int
+    user_id: int
+    reviewer: str
+    rating: float
+    connectivity: int
+    lifestyle: int
+    safety: int
+    green_area: int
+    likes: List[str]
+    dislikes: List[str]
+    comment: Optional[str] = None
+    created_at: UTCDateTime
+
+
+class TagCount(BaseModel):
+    tag: str
+    count: int
+
+
+class LocalityOut(BaseModel):
+    """What HomeSphere knows about a locality: its own listings and user reviews."""
+    listings_for_sale: int
+    listings_for_rent: int
+    avg_price_per_sqft: Optional[float] = None
+    avg_rent: Optional[float] = None
+    rating: Optional[float] = None
+    features: dict[str, float] = {}
+    stars: dict[int, int] = {}
+    likes: List[TagCount] = []
+    dislikes: List[TagCount] = []
+    reviews: List[ReviewOut] = []
