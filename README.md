@@ -1,7 +1,7 @@
 # HomeSphere — Phase 1 (Python Rebuild)
 
 A rebuild of the original Java Swing HomeSphere project as a proper client-server
-web app: **FastAPI** backend + **PostgreSQL** + **Streamlit** frontend.
+web app: **FastAPI** backend + **PostgreSQL** + **React** frontend.
 
 Phase 1 = the core platform loop, with **no AI features yet** — those come in
 later phases (see `docs/` in the parent project notes). This phase focuses on
@@ -10,16 +10,17 @@ securely, on real seeded data.
 
 ## What's included in Phase 1
 - Role-based auth (buyer / seller / agent / admin) with hashed passwords + JWT.
+  Buyers and sellers sign up themselves; agents are added by an admin.
+- New listings go automatically to the agent with the fewest open listings.
 - Separate `sale_details` / `rental_details` tables (rent and sale are modeled
   as genuinely different flows, not one flag on a shared price column).
 - Structured property search/filter (city, locality, BHK, listing type, price range).
 - Buyer "express interest" flow, tracked separately from a closed deal.
 - Agent dashboard: managed properties, pending interest queue, finalize a deal
-  (writes a `transaction`, flips the property's status).
-- Admin dashboard: add/remove agents (with automatic reassignment of their
-  properties/interests before deletion — no orphaned data), view all transactions.
-- **Frontend rebuilt in React (Vite + Tailwind + React Router)** instead of
-  Streamlit — real component architecture, client-side routing, JWT persisted
+  (writes a `transaction`, flips the property's status, rejects the other leads).
+- Admin dashboard: add/remove agents (removal deactivates the account and moves
+  its properties and open leads to another agent), view all transactions.
+- **React frontend (Vite + Tailwind + React Router)** — real component architecture, client-side routing, JWT persisted
   in localStorage, role-protected routes, and a production Docker build served
   via nginx with SPA fallback routing.
 - All queries parameterized via SQLAlchemy — no raw string-concatenated SQL.
@@ -44,6 +45,8 @@ homesphere/
 │   │       ├── agent_router.py
 │   │       ├── buyer_router.py
 │   │       └── admin_router.py
+│   ├── alembic/               # database migrations
+│   ├── tests/                 # API tests
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── frontend/                  # React (Vite + Tailwind) frontend
@@ -70,10 +73,13 @@ homesphere/
 ## How to run (Docker — recommended)
 
 ```bash
-# 1. Start Postgres + API + Streamlit
+# 1. Create .env, then set JWT_SECRET_KEY in it to a random value
+cp .env.example .env
+
+# 2. Start Postgres + API + React (migrations run automatically)
 docker compose up --build
 
-# 2. In a separate terminal, seed the database (one-off job)
+# 3. In a separate terminal, seed the database (one-off job)
 docker compose run --rm seed
 ```
 
@@ -93,19 +99,22 @@ buyer1@homesphere.dev / password123
 
 ```bash
 # Backend
+# First: cp .env.example .env, then set JWT_SECRET_KEY in it to a random value.
+# DATABASE_URL is read from the same file.
 cd backend
-pip install -r requirements.txt --break-system-packages
-export DATABASE_URL="postgresql://homesphere:homesphere@localhost:5432/homesphere"
+python -m venv .venv
+source .venv/bin/activate       # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+alembic upgrade head            # also upgrades a database made by an older version
 uvicorn app.main:app --reload
 
-# Seed (separate terminal)
+# Seed (separate terminal, same venv; safe to re-run)
 cd seed
-export DATABASE_URL="postgresql://homesphere:homesphere@localhost:5432/homesphere"
-python3 seed.py
+python seed.py
 
 # Frontend (separate terminal)
 cd frontend
-npm install
+npm ci
 cp .env.example .env   # set VITE_API_BASE_URL=http://localhost:8000
 npm run dev
 ```
@@ -114,7 +123,18 @@ npm run dev
 `DATABASE_URL` above — or swap in a SQLite URL like
 `sqlite:///./homesphere.db` for a zero-setup local run.)
 
-## Verified working (smoke-tested)
+## Tests
+
+```bash
+cd backend
+pip install pytest httpx
+python -m pytest
+```
+
+Uses a temporary SQLite database. Set `TEST_DATABASE_URL` to run against Postgres
+instead, but only an empty one: every test wipes it.
+
+## Core flows
 - Signup + login for all 4 roles, JWT-protected role-restricted endpoints.
 - Seller creates a listing → appears in search.
 - Buyer expresses interest → agent sees it in their queue.

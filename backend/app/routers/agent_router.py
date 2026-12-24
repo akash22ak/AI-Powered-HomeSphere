@@ -1,12 +1,53 @@
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth
 from ..database import get_db
 
 router = APIRouter(prefix="/agent", tags=["agent"])
+
+OPEN_LISTING = (models.PropertyStatus.available, models.PropertyStatus.held)
+OPEN_LEAD = (models.InterestStatus.pending, models.InterestStatus.contacted)
+
+
+def assign_unassigned_listings(db: Session) -> None:
+    """
+    Gives every open listing without an agent to the active agent with the
+    fewest open listings, along with any leads already waiting on it.
+    Does nothing while there are no active agents. The caller commits.
+    """
+    db.flush()
+    load = {
+        agent_id: count
+        for agent_id, count in db.query(models.User.user_id, func.count(models.Property.property_id))
+        .outerjoin(models.AgentAssignment, models.AgentAssignment.agent_id == models.User.user_id)
+        .outerjoin(
+            models.Property,
+            (models.Property.property_id == models.AgentAssignment.property_id)
+            & models.Property.status.in_(OPEN_LISTING),
+        )
+        .filter(models.User.role == models.UserRole.agent, models.User.is_active)
+        .group_by(models.User.user_id)
+    }
+    if not load:
+        return
+
+    unassigned = (
+        db.query(models.Property)
+        .filter(models.Property.status.in_(OPEN_LISTING), ~models.Property.agent_assignments.any())
+        .order_by(models.Property.property_id)
+        .all()
+    )
+    for prop in unassigned:
+        agent_id = min(load, key=lambda a: (load[a], a))
+        load[agent_id] += 1
+        db.add(models.AgentAssignment(agent_id=agent_id, property_id=prop.property_id))
+        db.query(models.Interest).filter(
+            models.Interest.property_id == prop.property_id, models.Interest.agent_id.is_(None)
+        ).update({models.Interest.agent_id: agent_id})
 
 
 @router.get("/properties", response_model=List[schemas.PropertyOut])
@@ -44,31 +85,43 @@ def finalize_transaction(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.agent)),
 ):
-    prop = db.query(models.Property).filter(models.Property.property_id == payload.property_id).first()
+    # Row lock (Postgres) so two requests can't close the same property twice.
+    prop = (
+        db.query(models.Property)
+        .filter(models.Property.property_id == payload.property_id)
+        .with_for_update()
+        .first()
+    )
     if not prop:
         raise HTTPException(status_code=404, detail="Property not found")
-    if prop.status not in (models.PropertyStatus.available, models.PropertyStatus.held):
+    if not any(a.agent_id == current_user.user_id for a in prop.agent_assignments):
+        raise HTTPException(status_code=403, detail="This property is not assigned to you")
+    if prop.status not in OPEN_LISTING:
         raise HTTPException(status_code=400, detail=f"Property cannot be closed (status={prop.status.value})")
+
+    open_leads = (
+        db.query(models.Interest)
+        .filter(models.Interest.property_id == prop.property_id, models.Interest.status.in_(OPEN_LEAD))
+        .all()
+    )
+    if not any(lead.buyer_id == payload.buyer_id for lead in open_leads):
+        raise HTTPException(status_code=400, detail="This buyer has no open interest in the property")
 
     txn = models.Transaction(
         property_id=payload.property_id,
         buyer_id=payload.buyer_id,
         agent_id=current_user.user_id,
         final_price=payload.final_price,
-        transaction_type=payload.transaction_type,
+        transaction_type=prop.listing_type,
     )
     db.add(txn)
 
-    prop.status = models.PropertyStatus.sold if payload.transaction_type == models.ListingType.sale else models.PropertyStatus.rented
+    prop.status = models.PropertyStatus.sold if prop.listing_type == models.ListingType.sale else models.PropertyStatus.rented
 
-    # Mark the corresponding interest (if any) as closed.
-    interest = (
-        db.query(models.Interest)
-        .filter(models.Interest.property_id == payload.property_id, models.Interest.buyer_id == payload.buyer_id)
-        .first()
-    )
-    if interest:
-        interest.status = models.InterestStatus.closed
+    # The winning lead is closed; everyone else's is rejected.
+    for lead in open_leads:
+        won = lead.buyer_id == payload.buyer_id
+        lead.status = models.InterestStatus.closed if won else models.InterestStatus.rejected
 
     db.commit()
     db.refresh(txn)

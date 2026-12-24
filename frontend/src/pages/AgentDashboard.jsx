@@ -26,10 +26,11 @@ export default function AgentDashboard() {
     setDealForm((prev) => ({ ...prev, [interestId]: { ...prev[interestId], [field]: value } }));
   };
 
+  const listingType = (propertyId) => properties.find((p) => p.property_id === propertyId)?.listing_type;
+
   const handleFinalize = async (interest) => {
     const deal = dealForm[interest.interest_id] || {};
     const price = Number(deal.price || 0);
-    const type = deal.type || "sale";
     if (!price) {
       setMessage({ type: "error", text: "Enter a final price before finalizing." });
       return;
@@ -41,12 +42,11 @@ export default function AgentDashboard() {
         property_id: interest.property_id,
         buyer_id: interest.buyer_id,
         final_price: price,
-        transaction_type: type,
       });
       setMessage({ type: "success", text: "Deal finalized!" });
       await load();
     } catch (err) {
-      setMessage({ type: "error", text: err.response?.data?.detail || "Could not finalize deal." });
+      setMessage({ type: "error", text: api.errorMessage(err, "Could not finalize deal.") });
     } finally {
       setFinalizing(null);
     }
@@ -93,23 +93,14 @@ export default function AgentDashboard() {
               </p>
               <div className="flex flex-wrap gap-3 items-end">
                 <div>
-                  <label className="block text-xs text-slate-500 mb-1">Final Price (₹)</label>
+                  <label className="block text-xs text-slate-500 mb-1">
+                    {listingType(i.property_id) === "rent" ? "Final Monthly Rent (₹)" : "Final Sale Price (₹)"}
+                  </label>
                   <input
                     type="number"
                     onChange={(e) => setDeal(i.interest_id, "price", e.target.value)}
                     className="rounded-lg border border-slate-300 px-3 py-2 w-40 focus:outline-none focus:ring-2 focus:ring-brand-500"
                   />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-500 mb-1">Type</label>
-                  <select
-                    onChange={(e) => setDeal(i.interest_id, "type", e.target.value)}
-                    defaultValue="sale"
-                    className="rounded-lg border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  >
-                    <option value="sale">Sale</option>
-                    <option value="rent">Rent</option>
-                  </select>
                 </div>
                 <button
                   onClick={() => handleFinalize(i)}

@@ -35,7 +35,7 @@ export default function AdminDashboard() {
       setAddStatus({ loading: false, error: "" });
       await load();
     } catch (err) {
-      setAddStatus({ loading: false, error: err.response?.data?.detail || "Failed to add agent." });
+      setAddStatus({ loading: false, error: api.errorMessage(err, "Failed to add agent.") });
     }
   };
 
@@ -48,8 +48,8 @@ export default function AdminDashboard() {
       setRemoveAgentId("");
       setReassignAgentId("");
       await load();
-    } catch {
-      setRemoveStatus({ loading: false, error: "Failed to remove agent." });
+    } catch (err) {
+      setRemoveStatus({ loading: false, error: api.errorMessage(err, "Failed to remove agent.") });
     }
   };
 
@@ -69,7 +69,7 @@ export default function AdminDashboard() {
             <Field label="Name" value={addForm.name} onChange={(v) => setAddForm({ ...addForm, name: v })} />
             <Field label="Email" type="email" value={addForm.email} onChange={(v) => setAddForm({ ...addForm, email: v })} />
             <Field label="Phone" value={addForm.phone} onChange={(v) => setAddForm({ ...addForm, phone: v })} />
-            <Field label="Temp Password" type="password" value={addForm.password} onChange={(v) => setAddForm({ ...addForm, password: v })} />
+            <Field label="Temp Password (at least 8 characters)" type="password" minLength={8} value={addForm.password} onChange={(v) => setAddForm({ ...addForm, password: v })} />
             {addStatus.error && <p className="text-sm text-rose-600">{addStatus.error}</p>}
             <button
               type="submit"
@@ -86,7 +86,7 @@ export default function AdminDashboard() {
             <Trash2 className="w-5 h-5 text-rose-600" /> Remove an Agent
           </h2>
           <p className="text-xs text-slate-400 mb-3">
-            Properties and pending interests are automatically reassigned first.
+            They can no longer log in. Their properties and open leads move to the agent you choose; past deals are kept.
           </p>
           <div className="space-y-3">
             <SelectAgent label="Agent to remove" value={removeAgentId} onChange={setRemoveAgentId} agents={agents} />
@@ -142,13 +142,14 @@ export default function AdminDashboard() {
   );
 }
 
-function Field({ label, type = "text", value, onChange }) {
+function Field({ label, type = "text", value, onChange, minLength }) {
   return (
     <div>
       <label className="block text-sm font-medium text-slate-600 mb-1.5">{label}</label>
       <input
         type={type}
         required
+        minLength={minLength}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="w-full rounded-lg border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500"

@@ -20,24 +20,32 @@ services:
       context: ./backend
     environment:
       DATABASE_URL: postgresql://homesphere:homesphere@db:5432/homesphere
-      JWT_SECRET_KEY: change-me-in-prod
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Copy .env.example to .env and set JWT_SECRET_KEY}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
     ports:
       - "8000:8000"
     depends_on:
       db:
         condition: service_healthy
+    # Healthy means migrations have finished, which the seed job relies on.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   seed:
     build:
       context: .
       dockerfile: seed/Dockerfile
     environment:
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Copy .env.example to .env and set JWT_SECRET_KEY}
       DATABASE_URL: postgresql://homesphere:homesphere@db:5432/homesphere
     depends_on:
       db:
         condition: service_healthy
       api:
-        condition: service_started
+        condition: service_healthy
     # This is a one-off job: run explicitly with `docker compose run --rm seed`
     # rather than starting automatically on every `docker compose up`.
     profiles: ["seed"]

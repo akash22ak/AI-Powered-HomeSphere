@@ -1,6 +1,6 @@
 from datetime import datetime
-from typing import Optional, List
-from pydantic import BaseModel, EmailStr, ConfigDict
+from typing import Literal, Optional, List
+from pydantic import BaseModel, EmailStr, ConfigDict, Field
 
 from .models import UserRole, ListingType, PropertyStatus, InterestStatus
 
@@ -12,7 +12,12 @@ class UserCreate(BaseModel):
     name: str
     email: EmailStr
     phone: Optional[str] = None
-    password: str
+    password: str = Field(min_length=8)
+
+
+class SignupRequest(UserCreate):
+    """Public signup. Agents are added by an admin; admins are never self-made."""
+    role: Literal[UserRole.buyer, UserRole.seller]
 
 
 class UserOut(BaseModel):
@@ -112,8 +117,7 @@ class InterestOut(BaseModel):
 class TransactionCreate(BaseModel):
     property_id: int
     buyer_id: int
-    final_price: float
-    transaction_type: ListingType
+    final_price: float = Field(gt=0)
 
 
 class TransactionOut(BaseModel):

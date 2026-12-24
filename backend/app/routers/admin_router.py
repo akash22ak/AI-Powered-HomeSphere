@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from .. import models, schemas, auth
 from ..database import get_db
+from .agent_router import OPEN_LEAD, assign_unassigned_listings
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -14,7 +15,12 @@ def list_agents(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
 ):
-    return db.query(models.User).filter(models.User.role == models.UserRole.agent).all()
+    return (
+        db.query(models.User)
+        .filter(models.User.role == models.UserRole.agent, models.User.is_active)
+        .order_by(models.User.user_id)
+        .all()
+    )
 
 
 @router.post("/agents", response_model=schemas.UserOut, status_code=status.HTTP_201_CREATED)
@@ -37,6 +43,7 @@ def add_agent(
         password_hash=auth.hash_password(payload.password),
     )
     db.add(agent)
+    assign_unassigned_listings(db)  # picks up listings posted while there was no agent
     db.commit()
     db.refresh(agent)
     return agent
@@ -50,30 +57,35 @@ def delete_agent(
     current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
 ):
     """
-    Deletes an agent, but first reassigns their managed properties and pending
-    interests to another agent — preserving referential integrity, matching the
-    original DeleteAgent.java behavior of not orphaning properties/contacts.
+    Deactivates an agent (they can no longer log in) and moves their properties
+    and open leads to another agent. The user row is kept because closed deals
+    still refer to it.
     """
     agent = db.query(models.User).filter(
-        models.User.user_id == agent_id, models.User.role == models.UserRole.agent
+        models.User.user_id == agent_id, models.User.role == models.UserRole.agent, models.User.is_active
     ).first()
     if not agent:
         raise HTTPException(status_code=404, detail="Agent not found")
 
+    if reassign_to_agent_id == agent_id:
+        raise HTTPException(status_code=400, detail="Choose a different agent to reassign to")
+
     replacement = db.query(models.User).filter(
-        models.User.user_id == reassign_to_agent_id, models.User.role == models.UserRole.agent
+        models.User.user_id == reassign_to_agent_id,
+        models.User.role == models.UserRole.agent,
+        models.User.is_active,
     ).first()
     if not replacement:
-        raise HTTPException(status_code=400, detail="reassign_to_agent_id must be a valid existing agent")
+        raise HTTPException(status_code=400, detail="reassign_to_agent_id must be an active agent")
 
     db.query(models.AgentAssignment).filter(models.AgentAssignment.agent_id == agent_id).update(
         {models.AgentAssignment.agent_id: reassign_to_agent_id}
     )
     db.query(models.Interest).filter(
-        models.Interest.agent_id == agent_id, models.Interest.status == models.InterestStatus.pending
+        models.Interest.agent_id == agent_id, models.Interest.status.in_(OPEN_LEAD)
     ).update({models.Interest.agent_id: reassign_to_agent_id})
 
-    db.delete(agent)
+    agent.is_active = False
     db.commit()
     return None
 

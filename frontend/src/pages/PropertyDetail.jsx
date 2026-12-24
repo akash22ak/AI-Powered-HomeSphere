@@ -30,7 +30,7 @@ export default function PropertyDetail() {
       await api.expressInterest(id);
       setInterestState({ loading: false, done: true, error: "" });
     } catch (err) {
-      setInterestState({ loading: false, done: false, error: err.response?.data?.detail || "Could not record interest." });
+      setInterestState({ loading: false, done: false, error: api.errorMessage(err, "Could not record interest.") });
     }
   };
 

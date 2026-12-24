@@ -11,7 +11,12 @@ from sqlalchemy.orm import Session
 from . import models
 from .database import get_db
 
-SECRET_KEY = os.getenv("JWT_SECRET_KEY", "dev-secret-change-me-in-prod")
+SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
+if SECRET_KEY in ("", "change-me-in-prod"):
+    raise RuntimeError(
+        "JWT_SECRET_KEY is not set. Copy .env.example to .env and set it to a random value, e.g. from: "
+        'python -c "import secrets; print(secrets.token_hex(32))"'
+    )
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 12  # 12 hours
 
@@ -49,7 +54,7 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         raise credentials_exception
 
     user = db.query(models.User).filter(models.User.user_id == int(user_id)).first()
-    if user is None:
+    if user is None or not user.is_active:
         raise credentials_exception
     return user
 

@@ -13,6 +13,28 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+// An expired or revoked login sends the user back to the login page.
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401 && localStorage.getItem("hs_token") && error.config?.url !== "/auth/login") {
+      localStorage.removeItem("hs_token");
+      localStorage.removeItem("hs_user");
+      window.location.assign("/login?expired=1");
+    }
+    return Promise.reject(error);
+  }
+);
+
+// The API sends `detail` as a string, or as a list of field errors on a 422.
+export const errorMessage = (err, fallback) => {
+  const detail = err.response?.data?.detail;
+  if (Array.isArray(detail)) {
+    return detail.map((d) => `${d.loc?.at(-1) ?? "input"}: ${d.msg}`).join(". ");
+  }
+  return detail || fallback;
+};
+
 // ---------- Auth ----------
 export const signup = (payload) => api.post("/auth/signup", payload);
 export const login = (payload) => api.post("/auth/login", payload);

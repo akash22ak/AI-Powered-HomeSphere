@@ -8,7 +8,9 @@ This is a *starter* seed (hand-curated, small) — swapping in the full Kaggle
 sale/rental datasets is a follow-up step once Phase 1's schema is confirmed
 stable, since real datasets need column-mapping/cleaning work first.
 
-Run with:
+Safe to re-run: existing demo users and listings are left alone.
+
+Run `alembic upgrade head` in backend/ first, then:
     DATABASE_URL=postgresql://... python3 seed.py
 """
 import os
@@ -17,7 +19,7 @@ import random
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 
-from app.database import SessionLocal, engine
+from app.database import SessionLocal
 from app import models, auth
 
 random.seed(42)
@@ -53,7 +55,6 @@ def make_user(db, role, name, email, phone):
 
 
 def main():
-    models.Base.metadata.create_all(bind=engine)
     db = SessionLocal()
 
     print("Seeding users...")
@@ -72,6 +73,12 @@ def main():
     ]
     db.commit()
     print(f"  admin=1 agents={len(agents)} sellers={len(sellers)} buyers={len(buyers)}")
+
+    seller_ids = [s.user_id for s in sellers]
+    if db.query(models.Property).filter(models.Property.owner_id.in_(seller_ids)).first():
+        print("Demo properties already exist, nothing to add.")
+        db.close()
+        return
 
     print("Seeding properties...")
     created = 0

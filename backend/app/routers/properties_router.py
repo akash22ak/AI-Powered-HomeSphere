@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth
 from ..database import get_db
+from .agent_router import assign_unassigned_listings
 
 router = APIRouter(prefix="/properties", tags=["properties"])
 
@@ -39,6 +40,7 @@ def create_property(
     else:
         db.add(models.RentalDetail(property_id=prop.property_id, **payload.rental_detail.model_dump()))
 
+    assign_unassigned_listings(db)
     db.commit()
     db.refresh(prop)
     return prop
@@ -50,11 +52,16 @@ def search_properties(
     locality: Optional[str] = None,
     listing_type: Optional[models.ListingType] = None,
     bhk: Optional[int] = None,
+    bhk_min: Optional[int] = None,
     price_min: Optional[float] = None,
     price_max: Optional[float] = None,
     status_filter: Optional[models.PropertyStatus] = Query(default=models.PropertyStatus.available, alias="status"),
     db: Session = Depends(get_db),
 ):
+    # Sale prices and monthly rents aren't comparable, so a range needs a type.
+    if listing_type is None and (price_min is not None or price_max is not None):
+        raise HTTPException(status_code=400, detail="Choose sale or rent to filter by price")
+
     q = db.query(models.Property).options(
         joinedload(models.Property.sale_detail),
         joinedload(models.Property.rental_detail),
@@ -68,6 +75,8 @@ def search_properties(
         q = q.filter(models.Property.listing_type == listing_type)
     if bhk:
         q = q.filter(models.Property.bhk == bhk)
+    if bhk_min is not None:
+        q = q.filter(models.Property.bhk >= bhk_min)
     if status_filter:
         q = q.filter(models.Property.status == status_filter)
 
@@ -85,8 +94,6 @@ def search_properties(
                 q = q.filter(models.SaleDetail.sale_price >= price_min)
             if price_max is not None:
                 q = q.filter(models.SaleDetail.sale_price <= price_max)
-        # If listing_type wasn't specified but a price range was, we skip price
-        # filtering rather than guess — the UI should require listing_type first.
 
     return q.order_by(models.Property.created_at.desc()).all()
 

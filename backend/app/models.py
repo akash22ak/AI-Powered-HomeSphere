@@ -3,7 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     Column, Integer, String, Float, Boolean, ForeignKey, DateTime,
-    Enum, Text, UniqueConstraint
+    Enum, Text, UniqueConstraint, true
 )
 from sqlalchemy.orm import relationship
 
@@ -45,6 +45,8 @@ class User(Base):
     email = Column(String(150), unique=True, nullable=False, index=True)
     phone = Column(String(20))
     password_hash = Column(String(255), nullable=False)
+    # Agents are deactivated, never deleted, so past deals keep their agent.
+    is_active = Column(Boolean, nullable=False, default=True, server_default=true())
     created_at = Column(DateTime, default=datetime.utcnow)
 
     properties_owned = relationship("Property", back_populates="owner", foreign_keys="Property.owner_id")

@@ -15,10 +15,11 @@ export default function Browse() {
     setLoading(true);
     setError("");
     try {
-      const { data } = await api.searchProperties(currentFilters);
+      const { bhk, ...rest } = currentFilters;
+      const { data } = await api.searchProperties({ ...rest, ...(bhk === "5+" ? { bhk_min: 5 } : { bhk }) });
       setResults(data);
-    } catch {
-      setError("Search failed — please try again.");
+    } catch (err) {
+      setError(api.errorMessage(err, "Search failed — please try again."));
     } finally {
       setLoading(false);
     }
@@ -28,6 +29,12 @@ export default function Browse() {
     runSearch(filters);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // run once on mount with the initial (empty) filters
+
+  // Sale prices and monthly rents aren't comparable, so price needs Buy or Rent.
+  const priceDisabled = filters.listing_type === "any";
+
+  const handleListingType = (v) =>
+    setFilters({ ...filters, listing_type: v, ...(v === "any" && { price_min: "", price_max: "" }) });
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -45,7 +52,7 @@ export default function Browse() {
         <Select
           label="Looking to"
           value={filters.listing_type}
-          onChange={(v) => setFilters({ ...filters, listing_type: v })}
+          onChange={handleListingType}
           options={[["any", "Any"], ["sale", "Buy"], ["rent", "Rent"]]}
         />
         <Input label="City" value={filters.city} onChange={(v) => setFilters({ ...filters, city: v })} />
@@ -54,10 +61,10 @@ export default function Browse() {
           label="BHK"
           value={filters.bhk}
           onChange={(v) => setFilters({ ...filters, bhk: v })}
-          options={[["any", "Any"], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5+"]]}
+          options={[["any", "Any"], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["5+", "5+"]]}
         />
-        <Input label="Min Price" type="number" value={filters.price_min} onChange={(v) => setFilters({ ...filters, price_min: v })} />
-        <Input label="Max Price" type="number" value={filters.price_max} onChange={(v) => setFilters({ ...filters, price_max: v })} />
+        <Input label="Min Price" type="number" disabled={priceDisabled} value={filters.price_min} onChange={(v) => setFilters({ ...filters, price_min: v })} />
+        <Input label="Max Price" type="number" disabled={priceDisabled} value={filters.price_max} onChange={(v) => setFilters({ ...filters, price_max: v })} />
 
         <button
           type="submit"
@@ -87,15 +94,17 @@ export default function Browse() {
   );
 }
 
-function Input({ label, type = "text", value, onChange }) {
+function Input({ label, type = "text", value, onChange, disabled }) {
   return (
     <label className="text-sm">
       <span className="block text-slate-500 mb-1">{label}</span>
       <input
         type={type}
         value={value}
+        disabled={disabled}
+        placeholder={disabled ? "Pick Buy or Rent" : undefined}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-lg border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
+        className="w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-brand-500"
       />
     </label>
   );

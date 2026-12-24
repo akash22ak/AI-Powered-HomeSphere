@@ -42,7 +42,7 @@ export default function SellerDashboard() {
       setStatus({ loading: false, success: true, error: "" });
       setForm({ ...form, city: "", locality: "", address: "", description: "" });
     } catch (err) {
-      setStatus({ loading: false, success: false, error: err.response?.data?.detail || "Failed to publish listing." });
+      setStatus({ loading: false, success: false, error: api.errorMessage(err, "Failed to publish listing.") });
     }
   };
 

@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { errorMessage } from "../api/client";
 
 const roleRedirect = {
   buyer: "/dashboard/buyer",
@@ -13,6 +14,8 @@ export default function Login() {
   const [tab, setTab] = useState("login");
   const { login, signup } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const sessionExpired = searchParams.has("expired");
 
   const [loginForm, setLoginForm] = useState({ email: "", password: "" });
   const [loginError, setLoginError] = useState("");
@@ -33,7 +36,7 @@ export default function Login() {
       const user = await login(loginForm.email, loginForm.password);
       navigate(roleRedirect[user.role] || "/");
     } catch (err) {
-      setLoginError(err.response?.data?.detail || "Login failed.");
+      setLoginError(errorMessage(err, "Login failed."));
     } finally {
       setLoginLoading(false);
     }
@@ -48,7 +51,7 @@ export default function Login() {
       setSignupSuccess(true);
       setTab("login");
     } catch (err) {
-      setSignupError(err.response?.data?.detail || "Signup failed.");
+      setSignupError(errorMessage(err, "Signup failed."));
     } finally {
       setSignupLoading(false);
     }
@@ -69,6 +72,11 @@ export default function Login() {
         <div className="p-8">
           {tab === "login" ? (
             <form onSubmit={handleLogin} className="space-y-4">
+              {sessionExpired && !signupSuccess && (
+                <p className="text-sm text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
+                  Your session has ended — please log in again.
+                </p>
+              )}
               {signupSuccess && (
                 <p className="text-sm text-emerald-600 bg-emerald-50 rounded-lg px-3 py-2">
                   Account created — please log in.
@@ -100,13 +108,12 @@ export default function Login() {
                 >
                   <option value="buyer">Buyer</option>
                   <option value="seller">Seller</option>
-                  <option value="agent">Agent</option>
                 </select>
               </div>
               <Field label="Full Name" value={signupForm.name} onChange={(v) => setSignupForm({ ...signupForm, name: v })} />
               <Field label="Email" type="email" value={signupForm.email} onChange={(v) => setSignupForm({ ...signupForm, email: v })} />
               <Field label="Phone" value={signupForm.phone} onChange={(v) => setSignupForm({ ...signupForm, phone: v })} />
-              <Field label="Password" type="password" value={signupForm.password} onChange={(v) => setSignupForm({ ...signupForm, password: v })} />
+              <Field label="Password (at least 8 characters)" type="password" minLength={8} value={signupForm.password} onChange={(v) => setSignupForm({ ...signupForm, password: v })} />
               {signupError && <p className="text-sm text-rose-600">{signupError}</p>}
               <SubmitButton loading={signupLoading}>Create Account</SubmitButton>
             </form>
@@ -130,13 +137,14 @@ function TabButton({ active, children, ...props }) {
   );
 }
 
-function Field({ label, type = "text", value, onChange }) {
+function Field({ label, type = "text", value, onChange, minLength }) {
   return (
     <div>
       <label className="block text-sm font-medium text-slate-600 mb-1.5">{label}</label>
       <input
         type={type}
         required
+        minLength={minLength}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="w-full rounded-lg border border-slate-300 px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-brand-500"
