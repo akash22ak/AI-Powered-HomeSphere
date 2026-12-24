@@ -15,7 +15,7 @@ OPEN_LEAD = (models.InterestStatus.pending, models.InterestStatus.contacted)
 
 def assign_unassigned_listings(db: Session) -> None:
     """
-    Gives every open listing without an agent to the active agent with the
+    Gives every live, open listing without an agent to the active agent with the
     fewest open listings, along with any leads already waiting on it.
     Does nothing while there are no active agents. The caller commits.
     """
@@ -27,7 +27,8 @@ def assign_unassigned_listings(db: Session) -> None:
         .outerjoin(
             models.Property,
             (models.Property.property_id == models.AgentAssignment.property_id)
-            & models.Property.status.in_(OPEN_LISTING),
+            & models.Property.status.in_(OPEN_LISTING)
+            & (models.Property.review_status == models.ReviewStatus.live),
         )
         .filter(models.User.role == models.UserRole.agent, models.User.is_active)
         .group_by(models.User.user_id)
@@ -37,7 +38,11 @@ def assign_unassigned_listings(db: Session) -> None:
 
     unassigned = (
         db.query(models.Property)
-        .filter(models.Property.status.in_(OPEN_LISTING), ~models.Property.agent_assignments.any())
+        .filter(
+            models.Property.status.in_(OPEN_LISTING),
+            models.Property.review_status == models.ReviewStatus.live,
+            ~models.Property.agent_assignments.any(),
+        )
         .order_by(models.Property.property_id)
         .all()
     )
@@ -74,11 +79,52 @@ def my_interest_queue(
         .options(joinedload(models.Interest.property))
         .filter(
             models.Interest.agent_id == current_user.user_id,
-            models.Interest.status == models.InterestStatus.pending,
+            models.Interest.status.in_(OPEN_LEAD),
         )
         .order_by(models.Interest.created_at)
         .all()
     )
+
+
+def _my_open_lead(interest_id: int, db: Session, agent: models.User) -> models.Interest:
+    lead = (
+        db.query(models.Interest)
+        .filter(models.Interest.interest_id == interest_id, models.Interest.agent_id == agent.user_id)
+        .first()
+    )
+    if not lead:
+        raise HTTPException(status_code=404, detail="Call request not found")
+    if lead.status not in OPEN_LEAD:
+        raise HTTPException(status_code=400, detail=f"This request is already {lead.status.value}")
+    return lead
+
+
+@router.patch("/interests/{interest_id}", response_model=schemas.InterestOut)
+def update_lead(
+    interest_id: int,
+    payload: schemas.LeadUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.agent)),
+):
+    lead = _my_open_lead(interest_id, db, current_user)
+    lead.status = models.InterestStatus(payload.status)
+    db.commit()
+    return lead
+
+
+@router.patch("/interests/{interest_id}/visit", response_model=schemas.InterestOut)
+def answer_visit(
+    interest_id: int,
+    payload: schemas.VisitDecision,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.agent)),
+):
+    lead = _my_open_lead(interest_id, db, current_user)
+    if lead.visit_status is None:
+        raise HTTPException(status_code=400, detail="The buyer has not asked for a visit")
+    lead.visit_status = models.VisitStatus(payload.status)
+    db.commit()
+    return lead
 
 
 @router.get("/transactions", response_model=List[schemas.AgentDealOut])

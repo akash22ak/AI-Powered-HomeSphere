@@ -1,27 +1,22 @@
 import { Link } from "react-router-dom";
 import { MapPin, BedDouble, Ruler } from "lucide-react";
+import * as api from "../api/client";
 import Badge from "./Badge";
 
-function formatINR(n) {
-  if (n === null || n === undefined) return "—";
-  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(n);
-}
-
 export default function PropertyCard({ property }) {
-  const price =
-    property.listing_type === "sale"
-      ? property.sale_detail && `₹${formatINR(property.sale_detail.sale_price)}`
-      : property.rental_detail && `₹${formatINR(property.rental_detail.monthly_rent)}/mo`;
+  const cover = property.photos[0];
 
   return (
     <Link
       to={`/property/${property.property_id}`}
       className="group block bg-white rounded-2xl border border-slate-200 overflow-hidden hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200"
     >
-      <div className="h-36 bg-gradient-to-br from-brand-400 to-brand-600 flex items-center justify-center relative">
-        <span className="font-display text-white/90 text-lg font-bold tracking-wide">
-          {property.city}
-        </span>
+      <div className="h-44 bg-gradient-to-br from-brand-400 to-brand-600 flex items-center justify-center relative">
+        {cover ? (
+          <img src={api.photoUrl(cover)} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover" />
+        ) : (
+          <span className="font-display text-white/90 text-lg font-bold tracking-wide">{property.city}</span>
+        )}
         <div className="absolute top-3 right-3">
           <Badge status={property.status} />
         </div>
@@ -33,7 +28,7 @@ export default function PropertyCard({ property }) {
       <div className="p-4">
         <div className="flex items-baseline justify-between mb-1">
           <h3 className="font-display font-bold text-slate-800 text-lg">
-            {price || "Price on request"}
+            {api.priceText(property)}
           </h3>
         </div>
 
@@ -44,9 +39,11 @@ export default function PropertyCard({ property }) {
         </p>
 
         <div className="flex items-center gap-4 text-sm text-slate-600">
-          <span className="flex items-center gap-1">
-            <BedDouble className="w-4 h-4 text-brand-500" /> {property.bhk ?? "—"} BHK
-          </span>
+          {property.property_type !== "plot" && (
+            <span className="flex items-center gap-1">
+              <BedDouble className="w-4 h-4 text-brand-500" /> {property.bhk ?? "—"} BHK
+            </span>
+          )}
           <span className="flex items-center gap-1">
             <Ruler className="w-4 h-4 text-brand-500" /> {property.area_sqft ?? "—"} sqft
           </span>

@@ -100,6 +100,7 @@ def main():
                     bhk=bhk,
                     area_sqft=area,
                     property_type=ptype,
+                    review_status=models.ReviewStatus.live,
                     description=(
                         f"Spacious {bhk}BHK {ptype.replace('_', ' ')} in {locality}, {city}. "
                         f"Well-connected, close to markets and schools."

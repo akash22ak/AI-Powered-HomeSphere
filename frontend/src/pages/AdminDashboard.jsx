@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { UserPlus, Trash2 } from "lucide-react";
 import * as api from "../api/client";
 
 export default function AdminDashboard() {
   const [agents, setAgents] = useState([]);
   const [transactions, setTransactions] = useState([]);
+  const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const [addForm, setAddForm] = useState({ name: "", email: "", phone: "", password: "" });
@@ -15,10 +17,10 @@ export default function AdminDashboard() {
   const [removeStatus, setRemoveStatus] = useState({ loading: false, error: "" });
 
   const load = async () => {
-    setLoading(true);
-    const [a, t] = await Promise.all([api.adminListAgents(), api.adminAllTransactions()]);
+    const [a, t, l] = await Promise.all([api.adminListAgents(), api.adminAllTransactions(), api.adminPendingListings()]);
     setAgents(a.data);
     setTransactions(t.data);
+    setListings(l.data);
     setLoading(false);
   };
 
@@ -58,7 +60,15 @@ export default function AdminDashboard() {
   return (
     <div className="max-w-5xl mx-auto px-6 py-10">
       <h1 className="font-display text-2xl font-bold text-slate-800 mb-1">Admin Dashboard</h1>
-      <p className="text-slate-500 mb-8">Manage agents and oversee all platform transactions.</p>
+      <p className="text-slate-500 mb-8">Approve listings, manage agents and oversee all platform transactions.</p>
+
+      <section className="mb-10">
+        <h2 className="font-display font-bold text-slate-800 mb-3">Listings to Approve ({listings.length})</h2>
+        <div className="space-y-4">
+          {listings.map((p) => <ReviewCard key={p.property_id} property={p} onDone={load} />)}
+          {listings.length === 0 && <p className="text-slate-400 text-sm">Nothing is waiting for approval.</p>}
+        </div>
+      </section>
 
       <div className="grid lg:grid-cols-2 gap-8 mb-10">
         <section className="bg-white border border-slate-200 rounded-2xl p-6">
@@ -142,6 +152,78 @@ export default function AdminDashboard() {
           {transactions.length === 0 && <p className="p-4 text-slate-400 text-sm">No transactions yet.</p>}
         </div>
       </section>
+    </div>
+  );
+}
+
+function ReviewCard({ property, onDone }) {
+  const [note, setNote] = useState(null); // null until "Send back" is clicked
+  const [state, setState] = useState({ loading: false, error: "" });
+
+  const decide = async (approve) => {
+    setState({ loading: true, error: "" });
+    try {
+      await api.adminReviewListing(property.property_id, approve, approve ? null : note);
+      await onDone();
+    } catch (err) {
+      setState({ loading: false, error: api.errorMessage(err, "Could not save your decision.") });
+    }
+  };
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl p-4">
+      <div className="flex flex-wrap justify-between gap-2">
+        <div>
+          <Link to={`/property/${property.property_id}`} className="font-semibold text-slate-800 hover:underline">
+            {api.propertyTitle(property)}
+          </Link>
+          <p className="text-sm text-slate-500">
+            {api.priceText(property)} · For {property.listing_type} · {property.area_sqft ?? "—"} sqft
+          </p>
+        </div>
+        <p className="text-sm text-slate-500 sm:text-right">
+          {property.owner.name}
+          <span className="block text-xs text-slate-400">{[property.owner.phone, property.owner.email].filter(Boolean).join(" · ")}</span>
+        </p>
+      </div>
+      {property.address && <p className="mt-2 text-sm text-slate-600">{property.address}</p>}
+      <p className="mt-2 text-sm text-slate-600 whitespace-pre-line">{property.description || "No description."}</p>
+      <div className="flex gap-2 mt-3 overflow-x-auto">
+        {property.photos.map((photo) => (
+          <a key={photo.photo_id} href={api.photoUrl(photo)} target="_blank" rel="noreferrer" className="shrink-0">
+            <img src={api.photoUrl(photo)} alt="" className="w-28 h-20 rounded-lg object-cover" />
+          </a>
+        ))}
+        {property.photos.length === 0 && <span className="text-xs text-amber-700 bg-amber-50 rounded px-2 py-1">No photos</span>}
+      </div>
+      {state.error && <p className="mt-3 text-sm text-rose-600">{state.error}</p>}
+      {note === null ? (
+        <div className="flex gap-3 mt-4">
+          <button onClick={() => decide(true)} disabled={state.loading} className="px-4 py-2 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700 disabled:opacity-60 transition">
+            Approve
+          </button>
+          <button onClick={() => setNote("")} disabled={state.loading} className="px-4 py-2 rounded-lg border border-slate-300 font-medium text-slate-600 hover:bg-slate-50 transition">
+            Send back
+          </button>
+        </div>
+      ) : (
+        <form onSubmit={(e) => { e.preventDefault(); decide(false); }} className="mt-4 flex flex-wrap gap-3 items-end">
+          <label className="flex-1 min-w-60 text-sm text-slate-600">
+            What should the seller fix?
+            <input
+              required
+              maxLength={300}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
+            />
+          </label>
+          <button type="submit" disabled={state.loading} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 disabled:opacity-60 transition">
+            Send back
+          </button>
+          <button type="button" onClick={() => setNote(null)} className="px-3 py-2 text-slate-500 hover:text-slate-700">Cancel</button>
+        </form>
+      )}
     </div>
   );
 }

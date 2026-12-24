@@ -3,6 +3,8 @@ const STYLES = {
   held: "bg-amber-100 text-amber-700",
   sold: "bg-slate-200 text-slate-600",
   rented: "bg-slate-200 text-slate-600",
+  live: "bg-emerald-100 text-emerald-700",
+  withdrawn: "bg-slate-200 text-slate-600",
   pending: "bg-amber-100 text-amber-700",
   contacted: "bg-sky-100 text-sky-700",
   closed: "bg-emerald-100 text-emerald-700",

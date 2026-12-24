@@ -1,0 +1,189 @@
+import io
+import os
+import uuid
+from pathlib import Path
+from typing import List
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from PIL import Image, ImageOps
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
+
+from .. import models, schemas, auth
+from ..database import get_db
+from .agent_router import OPEN_LEAD, OPEN_LISTING
+
+router = APIRouter(prefix="/seller/properties", tags=["seller"])
+
+UPLOAD_DIR = os.getenv("UPLOAD_DIR") or str(Path(__file__).resolve().parents[2] / "uploads")
+MAX_PHOTOS = 10
+MAX_PHOTO_BYTES = 8 * 1024 * 1024
+Image.MAX_IMAGE_PIXELS = 50_000_000  # Pillow refuses anything over twice this
+
+Review = models.ReviewStatus
+seller_only = auth.require_role(models.UserRole.seller)
+
+
+def _my_listing(property_id: int, db: Session, seller: models.User) -> models.Property:
+    prop = (
+        db.query(models.Property)
+        .filter(models.Property.property_id == property_id, models.Property.owner_id == seller.user_id)
+        .first()
+    )
+    if not prop:
+        raise HTTPException(status_code=404, detail="Property not found")
+    if prop.status not in OPEN_LISTING:
+        raise HTTPException(status_code=400, detail=f"This property is already {prop.status.value}")
+    return prop
+
+
+def _send_for_review(prop: models.Property) -> None:
+    """Changed listings go back to an admin. Withdrawn ones wait until they are relisted."""
+    if prop.review_status != Review.withdrawn:
+        prop.review_status = Review.pending
+        prop.review_note = None
+
+
+def _saved(prop: models.Property, db: Session) -> schemas.SellerPropertyOut:
+    db.commit()
+    db.refresh(prop)
+    return _with_leads([prop], db)[0]
+
+
+def _with_leads(props: List[models.Property], db: Session) -> List[schemas.SellerPropertyOut]:
+    counts = dict(
+        db.query(models.Interest.property_id, func.count())
+        .filter(
+            models.Interest.property_id.in_([p.property_id for p in props]), models.Interest.status.in_(OPEN_LEAD)
+        )
+        .group_by(models.Interest.property_id)
+        .all()
+    )
+    return [
+        schemas.SellerPropertyOut.model_validate(p).model_copy(update={"open_leads": counts.get(p.property_id, 0)})
+        for p in props
+    ]
+
+
+@router.get("", response_model=List[schemas.SellerPropertyOut])
+def my_listings(db: Session = Depends(get_db), current_user: models.User = Depends(seller_only)):
+    props = (
+        db.query(models.Property)
+        .options(joinedload(models.Property.sale_detail), joinedload(models.Property.rental_detail))
+        .filter(models.Property.owner_id == current_user.user_id)
+        .order_by(models.Property.created_at.desc(), models.Property.property_id.desc())
+        .all()
+    )
+    return _with_leads(props, db)
+
+
+@router.put("/{property_id}", response_model=schemas.SellerPropertyOut)
+def edit_listing(
+    property_id: int,
+    payload: schemas.PropertyCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(seller_only),
+):
+    """A live listing stays live if only its price or deposit changed."""
+    prop = _my_listing(property_id, db, current_user)
+    if payload.listing_type != prop.listing_type:
+        raise HTTPException(status_code=400, detail="A listing can't switch between sale and rent")
+
+    changed = set()
+
+    def apply(target, values):
+        for key, value in values.items():
+            if getattr(target, key) != value:
+                setattr(target, key, value)
+                changed.add(key)
+
+    apply(prop, payload.model_dump(exclude={"listing_type", "sale_detail", "rental_detail"}))
+    if prop.listing_type == models.ListingType.sale:
+        apply(prop.sale_detail, payload.sale_detail.model_dump())
+    else:
+        apply(prop.rental_detail, payload.rental_detail.model_dump())
+
+    price_fields = {"sale_price", "price_per_sqft", "monthly_rent", "security_deposit"}
+    if prop.review_status == Review.rejected or changed - price_fields:
+        _send_for_review(prop)
+    return _saved(prop, db)
+
+
+@router.post("/{property_id}/withdraw", response_model=schemas.SellerPropertyOut)
+def withdraw_listing(
+    property_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(seller_only)
+):
+    """Takes the listing down and turns away the buyers still waiting on it."""
+    prop = _my_listing(property_id, db, current_user)
+    prop.review_status = Review.withdrawn
+    prop.review_note = None
+    for lead in prop.interests:
+        if lead.status in OPEN_LEAD:
+            lead.status = models.InterestStatus.rejected
+    return _saved(prop, db)
+
+
+@router.post("/{property_id}/relist", response_model=schemas.SellerPropertyOut)
+def relist_listing(property_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(seller_only)):
+    prop = _my_listing(property_id, db, current_user)
+    if prop.review_status not in (Review.withdrawn, Review.rejected):
+        raise HTTPException(status_code=400, detail="This listing is already live or waiting for approval")
+    prop.review_status = Review.pending
+    prop.review_note = None
+    return _saved(prop, db)
+
+
+@router.post("/{property_id}/photos", response_model=schemas.SellerPropertyOut, status_code=status.HTTP_201_CREATED)
+def add_photos(
+    property_id: int,
+    files: List[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(seller_only),
+):
+    prop = _my_listing(property_id, db, current_user)
+    if len(prop.photos) + len(files) > MAX_PHOTOS:
+        raise HTTPException(status_code=400, detail=f"A listing can have up to {MAX_PHOTOS} photos")
+
+    images = [_clean_photo(f) for f in files]  # check them all before saving any
+    for data in images:
+        filename = f"{uuid.uuid4().hex}.jpg"
+        (Path(UPLOAD_DIR) / filename).write_bytes(data)
+        prop.photos.append(models.PropertyPhoto(filename=filename))
+    _send_for_review(prop)
+    return _saved(prop, db)
+
+
+def _clean_photo(upload: UploadFile) -> bytes:
+    """Re-encodes to a web-sized JPEG, which also drops metadata such as GPS location."""
+    raw = upload.file.read(MAX_PHOTO_BYTES + 1)
+    if len(raw) > MAX_PHOTO_BYTES:
+        raise HTTPException(status_code=400, detail=f"{upload.filename} is larger than 8 MB")
+    try:
+        with Image.open(io.BytesIO(raw), formats=["JPEG", "PNG", "WEBP"]) as image:
+            image = ImageOps.exif_transpose(image).convert("RGB")
+            image.thumbnail((1600, 1600))
+            out = io.BytesIO()
+            # A fresh image carries no metadata over.
+            clean = Image.new("RGB", image.size)
+            clean.paste(image)
+            clean.save(out, "JPEG", quality=82)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        raise HTTPException(status_code=400, detail=f"{upload.filename} is not a usable JPG, PNG or WebP photo")
+    return out.getvalue()
+
+
+@router.delete("/{property_id}/photos/{photo_id}", response_model=schemas.SellerPropertyOut)
+def delete_photo(
+    property_id: int,
+    photo_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(seller_only),
+):
+    prop = _my_listing(property_id, db, current_user)
+    photo = next((p for p in prop.photos if p.photo_id == photo_id), None)
+    if not photo:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    prop.photos.remove(photo)
+    result = _saved(prop, db)
+    (Path(UPLOAD_DIR) / photo.filename).unlink(missing_ok=True)
+    return result

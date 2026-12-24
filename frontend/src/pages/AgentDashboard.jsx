@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Phone } from "lucide-react";
+import { CalendarClock, Phone } from "lucide-react";
 import * as api from "../api/client";
 import Badge from "../components/Badge";
 
@@ -13,7 +13,6 @@ export default function AgentDashboard() {
   const [message, setMessage] = useState({ type: "", text: "" });
 
   const load = async () => {
-    setLoading(true);
     const [p, i, d] = await Promise.all([api.agentProperties(), api.agentInterests(), api.agentDeals()]);
     setProperties(p.data);
     setInterests(i.data);
@@ -31,6 +30,22 @@ export default function AgentDashboard() {
 
   // Several buyers can ask about one property, so show them together.
   const requestsByProperty = Object.values(Object.groupBy(interests, (i) => i.property_id));
+
+  const update = async (action, text) => {
+    try {
+      await action();
+      setMessage({ type: "success", text });
+      await load();
+    } catch (err) {
+      setMessage({ type: "error", text: api.errorMessage(err, "Could not update the request.") });
+    }
+  };
+
+  const handleReject = (i) => {
+    if (window.confirm(`Mark ${i.contact_name || "this buyer"} as not going ahead? They'll leave your list.`)) {
+      update(() => api.updateLead(i.interest_id, "rejected"), "Request closed.");
+    }
+  };
 
   const handleFinalize = async (interest) => {
     const deal = dealForm[interest.interest_id] || {};
@@ -64,24 +79,6 @@ export default function AgentDashboard() {
       <p className="text-slate-500 mb-8">Manage your assigned properties and close deals.</p>
 
       <section className="mb-10">
-        <h2 className="font-display font-bold text-slate-800 mb-3">Properties You Manage ({properties.length})</h2>
-        <div className="grid sm:grid-cols-2 gap-4">
-          {properties.map((p) => (
-            <div key={p.property_id} className="bg-white border border-slate-200 rounded-xl p-4 flex justify-between items-center">
-              <div>
-                <p className="font-semibold text-slate-800">
-                  {p.bhk}BHK · {p.locality}, {p.city}
-                </p>
-                <p className="text-xs text-slate-400">Property #{p.property_id}</p>
-              </div>
-              <Badge status={p.status} />
-            </div>
-          ))}
-          {properties.length === 0 && <p className="text-slate-400 text-sm">No properties assigned yet.</p>}
-        </div>
-      </section>
-
-      <section className="mb-10">
         <h2 className="font-display font-bold text-slate-800 mb-3">Call Requests ({interests.length})</h2>
         {message.text && (
           <p className={`text-sm mb-3 ${message.type === "error" ? "text-rose-600" : "text-emerald-600"}`}>
@@ -100,7 +97,9 @@ export default function AgentDashboard() {
                 {requests.map((i) => (
                   <div key={i.interest_id} className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap gap-3 items-end justify-between">
                     <div>
-                      <p className="font-medium text-slate-800">{i.contact_name || `Buyer #${i.buyer_id}`}</p>
+                      <p className="font-medium text-slate-800">
+                        {i.contact_name || `Buyer #${i.buyer_id}`} <Badge status={i.status} />
+                      </p>
                       {i.contact_phone ? (
                         <a href={`tel:${i.contact_phone}`} className="flex items-center gap-1.5 text-sm font-medium text-brand-700 hover:underline">
                           <Phone className="w-4 h-4" /> {i.contact_phone}
@@ -109,6 +108,17 @@ export default function AgentDashboard() {
                         <p className="text-sm text-slate-400">No number given</p>
                       )}
                       <p className="text-xs text-slate-400">Requested {new Date(i.created_at).toLocaleDateString()}</p>
+                      <div className="flex gap-4 mt-1.5 text-sm font-medium">
+                        {i.status === "pending" && (
+                          <button
+                            onClick={() => update(() => api.updateLead(i.interest_id, "contacted"), "Marked as contacted.")}
+                            className="text-sky-700 hover:underline"
+                          >
+                            Mark contacted
+                          </button>
+                        )}
+                        <button onClick={() => handleReject(i)} className="text-rose-600 hover:underline">Not going ahead</button>
+                      </div>
                     </div>
                     <div className="flex flex-wrap gap-3 items-end">
                       <label className="text-xs text-slate-500">
@@ -128,12 +138,51 @@ export default function AgentDashboard() {
                         {finalizing === i.interest_id ? "Finalizing…" : "Finalize Deal"}
                       </button>
                     </div>
+                    {i.visit_status && (
+                      <div className="w-full flex flex-wrap items-center gap-x-4 gap-y-1 text-sm bg-slate-50 rounded-lg px-3 py-2">
+                        <span className="flex items-center gap-2 text-slate-700">
+                          <CalendarClock className="w-4 h-4" /> Site visit {api.formatDateTime(i.visit_at)} · {i.visit_status}
+                        </span>
+                        {i.visit_status === "requested" && (
+                          <>
+                            <button
+                              onClick={() => update(() => api.answerVisit(i.interest_id, "confirmed"), "Visit confirmed.")}
+                              className="font-medium text-brand-700 hover:underline"
+                            >
+                              Confirm visit
+                            </button>
+                            <button
+                              onClick={() => update(() => api.answerVisit(i.interest_id, "declined"), "Visit declined. The buyer can suggest another time.")}
+                              className="font-medium text-rose-600 hover:underline"
+                            >
+                              Decline
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
             );
           })}
           {interests.length === 0 && <p className="text-slate-400 text-sm">No call requests right now.</p>}
+        </div>
+      </section>
+
+      <section className="mb-10">
+        <h2 className="font-display font-bold text-slate-800 mb-3">Properties You Manage ({properties.length})</h2>
+        <div className="grid sm:grid-cols-2 gap-4">
+          {properties.map((p) => (
+            <div key={p.property_id} className="bg-white border border-slate-200 rounded-xl p-4 flex justify-between items-center">
+              <div>
+                <p className="font-semibold text-slate-800">{api.propertyTitle(p)}</p>
+                <p className="text-xs text-slate-400">Property #{p.property_id}</p>
+              </div>
+              <Badge status={p.status === "available" && p.review_status !== "live" ? p.review_status : p.status} />
+            </div>
+          ))}
+          {properties.length === 0 && <p className="text-slate-400 text-sm">No properties assigned yet.</p>}
         </div>
       </section>
 

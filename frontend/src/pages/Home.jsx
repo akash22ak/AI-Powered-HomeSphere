@@ -48,7 +48,7 @@ export default function Home() {
   // These sections are extras: if either call fails, it simply isn't shown.
   useEffect(() => {
     api.listCities().then(({ data }) => setCities(data)).catch(() => {});
-    api.searchProperties({}).then(({ data }) => setLatest(data.slice(0, 3))).catch(() => {});
+    api.searchProperties({ page_size: 3 }).then(({ data }) => setLatest(data.items)).catch(() => {});
   }, []);
 
   const canPost = !user || user.role === "seller";

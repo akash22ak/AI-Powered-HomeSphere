@@ -4,7 +4,8 @@ import { Search as SearchIcon } from "lucide-react";
 import * as api from "../api/client";
 import PropertyCard from "../components/PropertyCard";
 
-const EMPTY = { listing_type: "any", property_type: "any", q: "", bhk: "any", price_min: "", price_max: "" };
+const PAGE_SIZE = 12;
+const EMPTY = { listing_type: "any", property_type: "any", q: "", bhk: "any", price_min: "", price_max: "", sort: "newest" };
 
 const fromParams = (params) =>
   Object.fromEntries(Object.entries(EMPTY).map(([key, fallback]) => [key, params.get(key) ?? fallback]));
@@ -13,7 +14,9 @@ export default function Browse() {
   // The URL holds the active search, so links from other pages and Back both work.
   const [searchParams, setSearchParams] = useSearchParams();
   const [filters, setFilters] = useState(() => fromParams(searchParams));
-  const [results, setResults] = useState([]);
+  const [results, setResults] = useState({ items: [], total: 0 });
+  const page = Math.max(1, Number.parseInt(searchParams.get("page"), 10) || 1);
+  const pages = Math.max(1, Math.ceil(results.total / PAGE_SIZE));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -25,24 +28,35 @@ export default function Browse() {
     setError("");
     const { bhk, ...rest } = current;
     api
-      .searchProperties({ ...rest, ...(bhk === "5+" ? { bhk_min: 5 } : { bhk }) })
+      .searchProperties({ ...rest, page, page_size: PAGE_SIZE, ...(bhk === "5+" ? { bhk_min: 5 } : { bhk }) })
       .then(({ data }) => !stale && setResults(data))
       .catch((err) => !stale && setError(api.errorMessage(err, "Search failed — please try again.")))
       .finally(() => !stale && setLoading(false));
     return () => {
       stale = true;
     };
-  }, [searchParams]);
+  }, [searchParams, page]);
 
   // Sale prices and monthly rents aren't comparable, so price needs Buy or Rent.
   const priceDisabled = filters.listing_type === "any";
 
   const handleListingType = (v) =>
-    setFilters({ ...filters, listing_type: v, ...(v === "any" && { price_min: "", price_max: "" }) });
+    setFilters({ ...filters, listing_type: v, ...(v === "any" && { price_min: "", price_max: "", sort: filters.sort.startsWith("price") ? "newest" : filters.sort }) });
+
+  // A new search starts again from page 1.
+  const search = (next) =>
+    setSearchParams(Object.fromEntries(Object.entries(next).filter(([key, v]) => v !== EMPTY[key])));
+
+  const goToPage = (n) => {
+    const params = new URLSearchParams(searchParams);
+    params.set("page", n);
+    setSearchParams(params);
+    window.scrollTo(0, 0);
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    setSearchParams(Object.fromEntries(Object.entries(filters).filter(([key, v]) => v !== EMPTY[key])));
+    search(filters);
   };
 
   return (
@@ -88,18 +102,54 @@ export default function Browse() {
 
       {!loading && !error && (
         <>
-          <p className="text-sm text-slate-500 mb-4">{results.length} result(s)</p>
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <p className="text-sm text-slate-500">{results.total} result(s)</p>
+            <label className="text-sm text-slate-500">
+              Sort by{" "}
+              <select
+                value={filters.sort}
+                onChange={(e) => search({ ...fromParams(searchParams), sort: e.target.value })}
+                className="ml-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500"
+              >
+                <option value="newest">Newest</option>
+                <option value="area">Largest area</option>
+                {searchParams.get("listing_type") && (
+                  <>
+                    <option value="price_low">Price: low to high</option>
+                    <option value="price_high">Price: high to low</option>
+                  </>
+                )}
+              </select>
+            </label>
+          </div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {results.map((p) => (
+            {results.items.map((p) => (
               <PropertyCard key={p.property_id} property={p} />
             ))}
           </div>
-          {results.length === 0 && (
+          {results.items.length === 0 && (
             <div className="text-center py-16 text-slate-400">No properties match those filters yet.</div>
+          )}
+          {pages > 1 && (
+            <div className="flex items-center justify-center gap-4 mt-8 text-sm">
+              <PageButton disabled={page <= 1} onClick={() => goToPage(Math.min(page - 1, pages))}>Previous</PageButton>
+              <span className="text-slate-500">Page {page} of {pages}</span>
+              <PageButton disabled={page >= pages} onClick={() => goToPage(page + 1)}>Next</PageButton>
+            </div>
           )}
         </>
       )}
     </div>
+  );
+}
+
+function PageButton(props) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className="px-4 py-2 rounded-lg border border-slate-300 bg-white font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 transition"
+    />
   );
 }
 

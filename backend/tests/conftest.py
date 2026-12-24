@@ -7,6 +7,7 @@ from pathlib import Path
 _tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL") or f"sqlite:///{Path(_tmp.name).as_posix()}/test.db"
 os.environ["JWT_SECRET_KEY"] = "test-secret"
+os.environ["UPLOAD_DIR"] = str(Path(_tmp.name) / "uploads")
 
 import pytest
 from alembic import command
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 from app import auth, models
 from app.database import SessionLocal, engine
 from app.main import app
+from app.routers.agent_router import assign_unassigned_listings
 
 PASSWORD = "password123"
 
@@ -53,6 +55,18 @@ class Account:
 
     def __getattr__(self, method):
         return lambda url, **kw: getattr(self._client, method)(url, headers=self._headers, **kw)
+
+
+def post_listing(seller, listing, live=True):
+    response = seller.post("/properties", json=listing)
+    assert response.status_code == 201, response.text
+    property_id = response.json()["property_id"]
+    if live:  # what an admin's approval does
+        with SessionLocal() as db:
+            db.get(models.Property, property_id).review_status = models.ReviewStatus.live
+            assign_unassigned_listings(db)
+            db.commit()
+    return property_id
 
 
 @pytest.fixture

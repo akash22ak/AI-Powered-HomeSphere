@@ -29,6 +29,19 @@ class PropertyStatus(str, enum.Enum):
     rented = "rented"
 
 
+class ReviewStatus(str, enum.Enum):
+    pending = "pending"      # waiting for an admin
+    live = "live"            # approved and public
+    rejected = "rejected"    # sent back to the seller with a note
+    withdrawn = "withdrawn"  # taken down by the seller
+
+
+class VisitStatus(str, enum.Enum):
+    requested = "requested"
+    confirmed = "confirmed"
+    declined = "declined"
+
+
 class InterestStatus(str, enum.Enum):
     pending = "pending"
     contacted = "contacted"
@@ -70,6 +83,12 @@ class Property(Base):
     status = Column(Enum(PropertyStatus), default=PropertyStatus.available, index=True)
     description = Column(Text)
 
+    review_status = Column(
+        Enum(ReviewStatus, native_enum=False, length=20),
+        nullable=False, default=ReviewStatus.pending, server_default="pending", index=True,
+    )
+    review_note = Column(String(300))  # why an admin sent it back
+
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -78,6 +97,29 @@ class Property(Base):
     rental_detail = relationship("RentalDetail", back_populates="property", uselist=False, cascade="all, delete-orphan")
     agent_assignments = relationship("AgentAssignment", back_populates="property", cascade="all, delete-orphan")
     interests = relationship("Interest", back_populates="property", cascade="all, delete-orphan")
+    photos = relationship(
+        "PropertyPhoto", cascade="all, delete-orphan", order_by="PropertyPhoto.photo_id", lazy="selectin"
+    )
+
+
+class PropertyPhoto(Base):
+    __tablename__ = "property_photos"
+
+    photo_id = Column(Integer, primary_key=True)
+    property_id = Column(Integer, ForeignKey("properties.property_id"), nullable=False, index=True)
+    filename = Column(String(60), nullable=False)
+
+    @property
+    def url(self) -> str:
+        return f"/uploads/{self.filename}"
+
+
+class Shortlist(Base):
+    __tablename__ = "shortlists"
+
+    buyer_id = Column(Integer, ForeignKey("users.user_id"), primary_key=True)
+    property_id = Column(Integer, ForeignKey("properties.property_id"), primary_key=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
 
 
 class SaleDetail(Base):
@@ -127,6 +169,8 @@ class Interest(Base):
     contact_name = Column(String(120))
     contact_phone = Column(String(20))
     status = Column(Enum(InterestStatus), default=InterestStatus.pending, index=True)
+    visit_at = Column(DateTime)  # UTC
+    visit_status = Column(Enum(VisitStatus, native_enum=False, length=20))
     created_at = Column(DateTime, default=datetime.utcnow)
 
     property = relationship("Property", back_populates="interests")

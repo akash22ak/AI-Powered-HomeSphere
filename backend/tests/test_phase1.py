@@ -1,5 +1,7 @@
 import pytest
 
+from conftest import post_listing as _post_listing
+
 SALE = {"listing_type": "sale", "city": "Pune", "bhk": 2, "sale_detail": {"sale_price": 5000000}}
 RENT = {"listing_type": "rent", "city": "Pune", "bhk": 6, "rental_detail": {"monthly_rent": 25000}}
 
@@ -10,9 +12,7 @@ def signup(client, **changes):
 
 
 def post_listing(seller, listing=SALE):
-    response = seller.post("/properties", json=listing)
-    assert response.status_code == 201, response.text
-    return response.json()["property_id"]
+    return _post_listing(seller, listing)
 
 
 def request_call(buyer, property_id, name="Ravi", phone="98765 43210"):
@@ -106,7 +106,7 @@ def test_search_filters(client, account):
     sale, rent = post_listing(seller), post_listing(seller, RENT)
 
     def ids(**params):
-        return {p["property_id"] for p in client.get("/properties", params=params).json()}
+        return {p["property_id"] for p in client.get("/properties", params=params).json()["items"]}
 
     assert ids(bhk_min=5) == {rent}
     assert ids(bhk=2) == {sale}
@@ -157,7 +157,7 @@ def test_location_search_and_cities(client, account):
     plot = post_listing(seller, {**SALE, "city": "Jaipur", "locality": "Malviya Nagar", "property_type": "plot"})
 
     def ids(**params):
-        return {p["property_id"] for p in client.get("/properties", params=params).json()}
+        return {p["property_id"] for p in client.get("/properties", params=params).json()["items"]}
 
     assert ids(q="kothrud, pune") == {kothrud}
     assert ids(q="nagar") == {plot}

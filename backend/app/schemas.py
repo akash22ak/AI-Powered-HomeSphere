@@ -1,9 +1,12 @@
 import re
-from datetime import datetime
-from typing import Literal, Optional, List
-from pydantic import BaseModel, EmailStr, ConfigDict, Field, field_validator
+from datetime import datetime, timezone
+from typing import Annotated, Literal, Optional, List
+from pydantic import AfterValidator, AwareDatetime, BaseModel, EmailStr, ConfigDict, Field, field_validator, model_validator
 
-from .models import UserRole, ListingType, PropertyStatus, InterestStatus
+from .models import UserRole, ListingType, PropertyStatus, InterestStatus, ReviewStatus, VisitStatus
+
+# The database stores UTC without saying so; label it, or browsers read it as local time.
+UTCDateTime = Annotated[datetime, AfterValidator(lambda d: d if d.tzinfo else d.replace(tzinfo=timezone.utc))]
 
 
 # ---------- Auth / Users ----------
@@ -44,13 +47,13 @@ class Token(BaseModel):
 # ---------- Properties ----------
 
 class SaleDetailIn(BaseModel):
-    sale_price: float
-    price_per_sqft: Optional[float] = None
+    sale_price: float = Field(gt=0)
+    price_per_sqft: Optional[float] = None  # worked out from price and area when left out
     year_of_construction: Optional[int] = None
 
 
 class RentalDetailIn(BaseModel):
-    monthly_rent: float
+    monthly_rent: float = Field(gt=0)
     security_deposit: Optional[float] = None
     furnishing_status: Optional[str] = None
     available_from: Optional[datetime] = None
@@ -58,24 +61,44 @@ class RentalDetailIn(BaseModel):
 
 class PropertyCreate(BaseModel):
     listing_type: ListingType
-    city: str
-    locality: Optional[str] = None
-    address: Optional[str] = None
-    bhk: Optional[int] = None
-    area_sqft: Optional[float] = None
+    city: str = Field(min_length=1, max_length=100)
+    locality: Optional[str] = Field(default=None, max_length=150)
+    address: Optional[str] = Field(default=None, max_length=255)
+    bhk: Optional[int] = Field(default=None, ge=1, le=20)
+    area_sqft: Optional[float] = Field(default=None, gt=0)
     property_type: Optional[str] = None
     description: Optional[str] = None
 
     sale_detail: Optional[SaleDetailIn] = None
     rental_detail: Optional[RentalDetailIn] = None
 
+    @model_validator(mode="after")
+    def check_details(self):
+        if self.listing_type == ListingType.sale:
+            if not self.sale_detail:
+                raise ValueError("sale_detail is required for a sale listing")
+            if self.sale_detail.price_per_sqft is None and self.area_sqft:
+                self.sale_detail.price_per_sqft = round(self.sale_detail.sale_price / self.area_sqft, 2)
+        elif not self.rental_detail:
+            raise ValueError("rental_detail is required for a rent listing")
+        return self
 
+
+# The Out models drop the input limits, so older rows can always be read.
 class SaleDetailOut(SaleDetailIn):
     model_config = ConfigDict(from_attributes=True)
+    sale_price: float
 
 
 class RentalDetailOut(RentalDetailIn):
     model_config = ConfigDict(from_attributes=True)
+    monthly_rent: float
+
+
+class PhotoOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    photo_id: int
+    url: str
 
 
 class PropertyOut(BaseModel):
@@ -90,11 +113,38 @@ class PropertyOut(BaseModel):
     area_sqft: Optional[float] = None
     property_type: Optional[str] = None
     status: PropertyStatus
+    review_status: ReviewStatus
     description: Optional[str] = None
-    created_at: datetime
+    created_at: UTCDateTime
+    photos: List[PhotoOut] = []
 
     sale_detail: Optional[SaleDetailOut] = None
     rental_detail: Optional[RentalDetailOut] = None
+
+
+class PropertyPage(BaseModel):
+    items: List[PropertyOut]
+    total: int
+
+
+class SellerPropertyOut(PropertyOut):
+    review_note: Optional[str] = None
+    open_leads: int = 0
+
+
+class AdminListingOut(PropertyOut):
+    owner: UserOut
+
+
+class ReviewDecision(BaseModel):
+    approve: bool
+    note: Optional[str] = Field(default=None, max_length=300)
+
+    @model_validator(mode="after")
+    def note_when_rejecting(self):
+        if not self.approve and not (self.note or "").strip():
+            raise ValueError("Tell the seller what to fix")
+        return self
 
 
 # ---------- Interests ----------
@@ -139,8 +189,22 @@ class InterestOut(BaseModel):
     contact_name: Optional[str] = None
     contact_phone: Optional[str] = None
     status: InterestStatus
-    created_at: datetime
+    visit_at: Optional[UTCDateTime] = None
+    visit_status: Optional[VisitStatus] = None
+    created_at: UTCDateTime
     property: PropertySummary
+
+
+class LeadUpdate(BaseModel):
+    status: Literal[InterestStatus.contacted, InterestStatus.rejected]
+
+
+class VisitRequest(BaseModel):
+    visit_at: AwareDatetime
+
+
+class VisitDecision(BaseModel):
+    status: Literal[VisitStatus.confirmed, VisitStatus.declined]
 
 
 # ---------- Transactions ----------
@@ -159,7 +223,7 @@ class TransactionOut(BaseModel):
     agent_id: Optional[int] = None
     final_price: float
     transaction_type: ListingType
-    transaction_date: datetime
+    transaction_date: UTCDateTime
     property: PropertySummary
 
 
@@ -170,7 +234,7 @@ class AgentDealOut(BaseModel):
     buyer_name: Optional[str] = None
     final_price: float
     transaction_type: ListingType
-    transaction_date: datetime
+    transaction_date: UTCDateTime
     property: PropertySummary
 
 

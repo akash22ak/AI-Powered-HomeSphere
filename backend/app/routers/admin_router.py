@@ -90,6 +90,50 @@ def delete_agent(
     return None
 
 
+@router.get("/listings", response_model=List[schemas.AdminListingOut])
+def listings_to_review(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
+):
+    """Listings waiting for approval, oldest first."""
+    return (
+        db.query(models.Property)
+        .options(
+            joinedload(models.Property.sale_detail),
+            joinedload(models.Property.rental_detail),
+            joinedload(models.Property.owner),
+        )
+        .filter(models.Property.review_status == models.ReviewStatus.pending)
+        .order_by(models.Property.updated_at)
+        .all()
+    )
+
+
+@router.post("/listings/{property_id}/review", response_model=schemas.AdminListingOut)
+def review_listing(
+    property_id: int,
+    payload: schemas.ReviewDecision,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
+):
+    prop = db.get(models.Property, property_id)
+    if not prop:
+        raise HTTPException(status_code=404, detail="Property not found")
+    if prop.review_status != models.ReviewStatus.pending:
+        raise HTTPException(status_code=400, detail=f"This listing is already {prop.review_status.value}")
+
+    if payload.approve:
+        prop.review_status = models.ReviewStatus.live
+        prop.review_note = None
+        assign_unassigned_listings(db)
+    else:
+        prop.review_status = models.ReviewStatus.rejected
+        prop.review_note = payload.note.strip()
+    db.commit()
+    db.refresh(prop)
+    return prop
+
+
 @router.get("/transactions", response_model=List[schemas.AdminDealOut])
 def all_transactions(
     db: Session = Depends(get_db),

@@ -43,6 +43,18 @@ export const propertyTitle = (p) => {
   return `${size}${type} in ${[p.locality, p.city].filter(Boolean).join(", ")}`;
 };
 
+export const priceText = (p) => {
+  const amount = p.listing_type === "sale" ? p.sale_detail?.sale_price : p.rental_detail?.monthly_rent;
+  if (amount == null) return "Price on request";
+  const rupees = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(amount);
+  return `₹${rupees}${p.listing_type === "rent" ? "/mo" : ""}`;
+};
+
+export const photoUrl = (photo) => `${API_BASE_URL}${photo.url}`;
+
+export const formatDateTime = (value) =>
+  new Date(value).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+
 // Where "Post property" goes: visitors log in first, then land on the form.
 export const postPropertyLink = (user) =>
   user ? "/dashboard/seller" : `/login?next=${encodeURIComponent("/dashboard/seller")}`;
@@ -63,17 +75,38 @@ export const getProperty = (id) => api.get(`/properties/${id}`);
 export const createProperty = (payload) => api.post("/properties", payload);
 export const requestCall = (propertyId, payload) => api.post(`/properties/${propertyId}/interest`, payload);
 
+// ---------- Seller ----------
+export const sellerListings = () => api.get("/seller/properties");
+export const updateListing = (id, payload) => api.put(`/seller/properties/${id}`, payload);
+export const withdrawListing = (id) => api.post(`/seller/properties/${id}/withdraw`);
+export const relistListing = (id) => api.post(`/seller/properties/${id}/relist`);
+export const uploadPhotos = (id, files) => {
+  const body = new FormData();
+  files.forEach((file) => body.append("files", file));
+  return api.post(`/seller/properties/${id}/photos`, body);
+};
+export const deletePhoto = (id, photoId) => api.delete(`/seller/properties/${id}/photos/${photoId}`);
+
 // ---------- Buyer ----------
+export const buyerShortlist = () => api.get("/buyer/shortlist");
+export const addToShortlist = (propertyId) => api.put(`/buyer/shortlist/${propertyId}`);
+export const removeFromShortlist = (propertyId) => api.delete(`/buyer/shortlist/${propertyId}`);
+export const requestVisit = (interestId, visitAt) =>
+  api.put(`/buyer/interests/${interestId}/visit`, { visit_at: visitAt });
 export const buyerTransactions = () => api.get("/buyer/transactions");
 export const buyerInterests = () => api.get("/buyer/interests");
 
 // ---------- Agent ----------
 export const agentProperties = () => api.get("/agent/properties");
 export const agentInterests = () => api.get("/agent/interests");
+export const updateLead = (interestId, status) => api.patch(`/agent/interests/${interestId}`, { status });
+export const answerVisit = (interestId, status) => api.patch(`/agent/interests/${interestId}/visit`, { status });
 export const agentDeals = () => api.get("/agent/transactions");
 export const finalizeTransaction = (payload) => api.post("/agent/transactions", payload);
 
 // ---------- Admin ----------
+export const adminPendingListings = () => api.get("/admin/listings");
+export const adminReviewListing = (id, approve, note) => api.post(`/admin/listings/${id}/review`, { approve, note });
 export const adminListAgents = () => api.get("/admin/agents");
 export const adminAddAgent = (payload) => api.post("/admin/agents", payload);
 export const adminDeleteAgent = (agentId, reassignToAgentId) =>

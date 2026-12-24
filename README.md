@@ -11,10 +11,17 @@ securely, on real seeded data.
 ## What's included in Phase 1
 - Role-based auth (buyer / seller / agent / admin) with hashed passwords + JWT.
   Buyers and sellers sign up themselves; agents are added by an admin.
-- New listings go automatically to the agent with the fewest open listings.
+- An admin approves each listing before it goes live. It then goes automatically
+  to the agent with the fewest open listings. Edits other than price need
+  approval again.
+- Listing photos (up to 10), stored in `backend/uploads/` or wherever
+  `UPLOAD_DIR` points. They are resized and stripped of metadata such as location.
+- Sellers can edit, take down and relist their properties.
+- Buyers can shortlist properties and request site visits, which the agent confirms.
 - Separate `sale_details` / `rental_details` tables (rent and sale are modeled
   as genuinely different flows, not one flag on a shared price column).
-- Structured property search/filter (city, locality, BHK, listing type, price range).
+- Structured property search/filter (city, locality, BHK, listing type, price range),
+  with sorting and pages.
 - Buyer "Request Call" flow: saves a name and number for the listing's agent.
   Visitors are sent to log in and brought back to the same property.
 - Agent dashboard: managed properties, call requests, closed deals, finalize a deal
@@ -45,6 +52,7 @@ homesphere/
 │   │       ├── properties_router.py
 │   │       ├── agent_router.py
 │   │       ├── buyer_router.py
+│   │       ├── seller_router.py
 │   │       └── admin_router.py
 │   ├── alembic/               # database migrations
 │   ├── tests/                 # API tests
@@ -137,7 +145,7 @@ instead, but only an empty one: every test wipes it.
 
 ## Core flows
 - Signup + login for all 4 roles, JWT-protected role-restricted endpoints.
-- Seller creates a listing → appears in search.
+- Seller creates a listing → admin approves it → appears in search.
 - Buyer requests a call → agent sees their name and number.
 - Agent finalizes a deal → transaction created, property status updates,
   property disappears from "available" search results.
