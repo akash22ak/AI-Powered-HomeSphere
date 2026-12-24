@@ -16,13 +16,21 @@ export default function Login() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const sessionExpired = searchParams.has("expired");
+  const next = searchParams.get("next") || "";
+
+  // Back to the page they came from, unless it's outside the site or another role's dashboard.
+  const afterLogin = (role) => {
+    const home = roleRedirect[role] || "/";
+    const usable = /^\/(?![\\/])/.test(next) && (!next.startsWith("/dashboard/") || next === home);
+    return usable ? next : home;
+  };
 
   const [loginForm, setLoginForm] = useState({ email: "", password: "" });
   const [loginError, setLoginError] = useState("");
   const [loginLoading, setLoginLoading] = useState(false);
 
   const [signupForm, setSignupForm] = useState({
-    role: "buyer", name: "", email: "", phone: "", password: "",
+    role: next === roleRedirect.seller ? "seller" : "buyer", name: "", email: "", phone: "", password: "",
   });
   const [signupError, setSignupError] = useState("");
   const [signupSuccess, setSignupSuccess] = useState(false);
@@ -34,7 +42,7 @@ export default function Login() {
     setLoginLoading(true);
     try {
       const user = await login(loginForm.email, loginForm.password);
-      navigate(roleRedirect[user.role] || "/");
+      navigate(afterLogin(user.role), { replace: true });
     } catch (err) {
       setLoginError(errorMessage(err, "Login failed."));
     } finally {
@@ -72,6 +80,11 @@ export default function Login() {
         <div className="p-8">
           {tab === "login" ? (
             <form onSubmit={handleLogin} className="space-y-4">
+              {next.startsWith("/property/") && !sessionExpired && !signupSuccess && (
+                <p className="text-sm text-sky-700 bg-sky-50 rounded-lg px-3 py-2">
+                  Log in or sign up as a buyer to request a call. We'll bring you back to the property.
+                </p>
+              )}
               {sessionExpired && !signupSuccess && (
                 <p className="text-sm text-amber-700 bg-amber-50 rounded-lg px-3 py-2">
                   Your session has ended — please log in again.

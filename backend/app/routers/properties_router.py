@@ -1,6 +1,7 @@
 from typing import Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth
@@ -48,9 +49,11 @@ def create_property(
 
 @router.get("", response_model=List[schemas.PropertyOut])
 def search_properties(
+    q: Optional[str] = Query(default=None, description="City and/or locality, e.g. 'Whitefield, Bangalore'"),
     city: Optional[str] = None,
     locality: Optional[str] = None,
     listing_type: Optional[models.ListingType] = None,
+    property_type: Optional[str] = None,
     bhk: Optional[int] = None,
     bhk_min: Optional[int] = None,
     price_min: Optional[float] = None,
@@ -62,40 +65,60 @@ def search_properties(
     if listing_type is None and (price_min is not None or price_max is not None):
         raise HTTPException(status_code=400, detail="Choose sale or rent to filter by price")
 
-    q = db.query(models.Property).options(
+    query = db.query(models.Property).options(
         joinedload(models.Property.sale_detail),
         joinedload(models.Property.rental_detail),
     )
 
+    # Every word has to match somewhere in the city or locality.
+    for word in (q or "").replace(",", " ").split():
+        query = query.filter(or_(
+            models.Property.city.icontains(word, autoescape=True),
+            models.Property.locality.icontains(word, autoescape=True),
+        ))
+    if property_type:
+        query = query.filter(models.Property.property_type == property_type)
     if city:
-        q = q.filter(models.Property.city.ilike(f"%{city}%"))
+        query = query.filter(models.Property.city.ilike(f"%{city}%"))
     if locality:
-        q = q.filter(models.Property.locality.ilike(f"%{locality}%"))
+        query = query.filter(models.Property.locality.ilike(f"%{locality}%"))
     if listing_type:
-        q = q.filter(models.Property.listing_type == listing_type)
+        query = query.filter(models.Property.listing_type == listing_type)
     if bhk:
-        q = q.filter(models.Property.bhk == bhk)
+        query = query.filter(models.Property.bhk == bhk)
     if bhk_min is not None:
-        q = q.filter(models.Property.bhk >= bhk_min)
+        query = query.filter(models.Property.bhk >= bhk_min)
     if status_filter:
-        q = q.filter(models.Property.status == status_filter)
+        query = query.filter(models.Property.status == status_filter)
 
     # Price filtering depends on listing_type since price lives in different tables.
     if price_min is not None or price_max is not None:
         if listing_type == models.ListingType.rent:
-            q = q.join(models.RentalDetail)
+            query = query.join(models.RentalDetail)
             if price_min is not None:
-                q = q.filter(models.RentalDetail.monthly_rent >= price_min)
+                query = query.filter(models.RentalDetail.monthly_rent >= price_min)
             if price_max is not None:
-                q = q.filter(models.RentalDetail.monthly_rent <= price_max)
+                query = query.filter(models.RentalDetail.monthly_rent <= price_max)
         elif listing_type == models.ListingType.sale:
-            q = q.join(models.SaleDetail)
+            query = query.join(models.SaleDetail)
             if price_min is not None:
-                q = q.filter(models.SaleDetail.sale_price >= price_min)
+                query = query.filter(models.SaleDetail.sale_price >= price_min)
             if price_max is not None:
-                q = q.filter(models.SaleDetail.sale_price <= price_max)
+                query = query.filter(models.SaleDetail.sale_price <= price_max)
 
-    return q.order_by(models.Property.created_at.desc()).all()
+    return query.order_by(models.Property.created_at.desc()).all()
+
+
+@router.get("/cities", response_model=List[str])
+def list_cities(db: Session = Depends(get_db)):
+    """Cities with available listings, busiest first."""
+    rows = (
+        db.query(models.Property.city)
+        .filter(models.Property.status == models.PropertyStatus.available)
+        .group_by(models.Property.city)
+        .order_by(func.count().desc(), models.Property.city)
+    )
+    return [city for (city,) in rows]
 
 
 @router.get("/{property_id}", response_model=schemas.PropertyOut)
@@ -112,8 +135,9 @@ def get_property(property_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{property_id}/interest", response_model=schemas.InterestOut, status_code=status.HTTP_201_CREATED)
-def express_interest(
+def request_call(
     property_id: int,
+    payload: schemas.CallRequest,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.buyer)),
 ):
@@ -129,7 +153,7 @@ def express_interest(
         .first()
     )
     if existing:
-        raise HTTPException(status_code=400, detail="You have already expressed interest in this property")
+        raise HTTPException(status_code=400, detail="You have already requested a call for this property")
 
     # Assign whichever agent currently manages this property, if any.
     assignment = (
@@ -142,6 +166,8 @@ def express_interest(
         buyer_id=current_user.user_id,
         property_id=property_id,
         agent_id=assignment.agent_id if assignment else None,
+        contact_name=payload.name,
+        contact_phone=payload.phone,
     )
     db.add(interest)
     db.commit()

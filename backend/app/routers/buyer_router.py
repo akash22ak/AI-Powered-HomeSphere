@@ -1,7 +1,7 @@
 from typing import List
 
 from fastapi import APIRouter, Depends
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth
 from ..database import get_db
@@ -16,6 +16,7 @@ def my_transactions(
 ):
     return (
         db.query(models.Transaction)
+        .options(joinedload(models.Transaction.property))
         .filter(models.Transaction.buyer_id == current_user.user_id)
         .order_by(models.Transaction.transaction_date.desc())
         .all()
@@ -29,6 +30,7 @@ def my_interests(
 ):
     return (
         db.query(models.Interest)
+        .options(joinedload(models.Interest.property))
         .filter(models.Interest.buyer_id == current_user.user_id)
         .order_by(models.Interest.created_at.desc())
         .all()

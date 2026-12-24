@@ -1,34 +1,38 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Search as SearchIcon } from "lucide-react";
 import * as api from "../api/client";
 import PropertyCard from "../components/PropertyCard";
 
+const EMPTY = { listing_type: "any", property_type: "any", q: "", bhk: "any", price_min: "", price_max: "" };
+
+const fromParams = (params) =>
+  Object.fromEntries(Object.entries(EMPTY).map(([key, fallback]) => [key, params.get(key) ?? fallback]));
+
 export default function Browse() {
-  const [filters, setFilters] = useState({
-    listing_type: "any", city: "", locality: "", bhk: "any", price_min: "", price_max: "",
-  });
+  // The URL holds the active search, so links from other pages and Back both work.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [filters, setFilters] = useState(() => fromParams(searchParams));
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const runSearch = async (currentFilters) => {
+  useEffect(() => {
+    const current = fromParams(searchParams);
+    let stale = false; // a newer search has started
+    setFilters(current);
     setLoading(true);
     setError("");
-    try {
-      const { bhk, ...rest } = currentFilters;
-      const { data } = await api.searchProperties({ ...rest, ...(bhk === "5+" ? { bhk_min: 5 } : { bhk }) });
-      setResults(data);
-    } catch (err) {
-      setError(api.errorMessage(err, "Search failed — please try again."));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    runSearch(filters);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // run once on mount with the initial (empty) filters
+    const { bhk, ...rest } = current;
+    api
+      .searchProperties({ ...rest, ...(bhk === "5+" ? { bhk_min: 5 } : { bhk }) })
+      .then(({ data }) => !stale && setResults(data))
+      .catch((err) => !stale && setError(api.errorMessage(err, "Search failed — please try again.")))
+      .finally(() => !stale && setLoading(false));
+    return () => {
+      stale = true;
+    };
+  }, [searchParams]);
 
   // Sale prices and monthly rents aren't comparable, so price needs Buy or Rent.
   const priceDisabled = filters.listing_type === "any";
@@ -38,7 +42,7 @@ export default function Browse() {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    runSearch(filters); // uses the CURRENT filters state, not a stale one
+    setSearchParams(Object.fromEntries(Object.entries(filters).filter(([key, v]) => v !== EMPTY[key])));
   };
 
   return (
@@ -55,8 +59,13 @@ export default function Browse() {
           onChange={handleListingType}
           options={[["any", "Any"], ["sale", "Buy"], ["rent", "Rent"]]}
         />
-        <Input label="City" value={filters.city} onChange={(v) => setFilters({ ...filters, city: v })} />
-        <Input label="Locality" value={filters.locality} onChange={(v) => setFilters({ ...filters, locality: v })} />
+        <Input label="City or locality" value={filters.q} onChange={(v) => setFilters({ ...filters, q: v })} />
+        <Select
+          label="Property type"
+          value={filters.property_type}
+          onChange={(v) => setFilters({ ...filters, property_type: v })}
+          options={[["any", "Any"], ["apartment", "Apartment"], ["villa", "Villa"], ["independent_house", "Independent House"], ["plot", "Plot"]]}
+        />
         <Select
           label="BHK"
           value={filters.bhk}

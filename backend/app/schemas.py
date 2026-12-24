@@ -1,6 +1,7 @@
+import re
 from datetime import datetime
 from typing import Literal, Optional, List
-from pydantic import BaseModel, EmailStr, ConfigDict, Field
+from pydantic import BaseModel, EmailStr, ConfigDict, Field, field_validator
 
 from .models import UserRole, ListingType, PropertyStatus, InterestStatus
 
@@ -98,8 +99,35 @@ class PropertyOut(BaseModel):
 
 # ---------- Interests ----------
 
-class InterestCreate(BaseModel):
+class CallRequest(BaseModel):
+    name: str = Field(max_length=120)
+    phone: str
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Enter your name")
+        return value
+
+    @field_validator("phone")
+    @classmethod
+    def clean_phone(cls, value: str) -> str:
+        value = re.sub(r"[\s\-()]", "", value)
+        if not re.fullmatch(r"\+?[0-9]{10,15}", value):
+            raise ValueError("Enter a valid phone number with at least 10 digits")
+        return value
+
+
+class PropertySummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     property_id: int
+    listing_type: ListingType
+    property_type: Optional[str] = None
+    bhk: Optional[int] = None
+    city: str
+    locality: Optional[str] = None
 
 
 class InterestOut(BaseModel):
@@ -108,8 +136,11 @@ class InterestOut(BaseModel):
     buyer_id: int
     property_id: int
     agent_id: Optional[int] = None
+    contact_name: Optional[str] = None
+    contact_phone: Optional[str] = None
     status: InterestStatus
     created_at: datetime
+    property: PropertySummary
 
 
 # ---------- Transactions ----------
@@ -129,6 +160,30 @@ class TransactionOut(BaseModel):
     final_price: float
     transaction_type: ListingType
     transaction_date: datetime
+    property: PropertySummary
+
+
+class AgentDealOut(BaseModel):
+    """What an agent sees of their own closed deals; the admin view has more."""
+    model_config = ConfigDict(from_attributes=True)
+    transaction_id: int
+    buyer_name: Optional[str] = None
+    final_price: float
+    transaction_type: ListingType
+    transaction_date: datetime
+    property: PropertySummary
+
+
+class AdminPropertySummary(PropertySummary):
+    owner: UserOut
+
+
+class AdminDealOut(TransactionOut):
+    buyer_name: Optional[str] = None
+    buyer_phone: Optional[str] = None
+    buyer: UserOut
+    agent: Optional[UserOut] = None
+    property: AdminPropertySummary
 
 
 # ---------- Agent assignment (admin) ----------

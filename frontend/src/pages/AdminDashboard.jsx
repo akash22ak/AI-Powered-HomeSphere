@@ -110,26 +110,30 @@ export default function AdminDashboard() {
 
       <section>
         <h2 className="font-display font-bold text-slate-800 mb-3">All Transactions ({transactions.length})</h2>
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-slate-500">
               <tr>
-                <th className="text-left px-4 py-3">ID</th>
-                <th className="text-left px-4 py-3">Property</th>
-                <th className="text-left px-4 py-3">Buyer</th>
-                <th className="text-left px-4 py-3">Type</th>
-                <th className="text-left px-4 py-3">Price</th>
-                <th className="text-left px-4 py-3">Date</th>
+                {["ID", "Property", "Buyer", "Seller", "Agent", "Type", "Price", "Date"].map((h) => (
+                  <th key={h} className="text-left px-4 py-3">{h}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
               {transactions.map((t) => (
-                <tr key={t.transaction_id} className="border-t border-slate-100">
+                <tr key={t.transaction_id} className="border-t border-slate-100 align-top">
                   <td className="px-4 py-3">#{t.transaction_id}</td>
-                  <td className="px-4 py-3">#{t.property_id}</td>
-                  <td className="px-4 py-3">#{t.buyer_id}</td>
+                  <td className="px-4 py-3 min-w-48">
+                    {api.propertyTitle(t.property)}
+                    <span className="block text-xs text-slate-400">Property #{t.property_id}</span>
+                  </td>
+                  <Person name={t.buyer_name || t.buyer.name} phone={t.buyer_phone} email={t.buyer.email} />
+                  <Person {...t.property.owner} />
+                  <Person {...(t.agent || { name: "—" })} />
                   <td className="px-4 py-3 capitalize">{t.transaction_type}</td>
-                  <td className="px-4 py-3">₹{new Intl.NumberFormat("en-IN").format(t.final_price)}</td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    ₹{new Intl.NumberFormat("en-IN").format(t.final_price)}{t.transaction_type === "rent" && "/mo"}
+                  </td>
                   <td className="px-4 py-3">{new Date(t.transaction_date).toLocaleDateString()}</td>
                 </tr>
               ))}
@@ -139,6 +143,16 @@ export default function AdminDashboard() {
         </div>
       </section>
     </div>
+  );
+}
+
+function Person({ name, phone, email }) {
+  return (
+    <td className="px-4 py-3">
+      {name}
+      {phone && <span className="block text-xs text-slate-400">{phone}</span>}
+      {email && <span className="block text-xs text-slate-400">{email}</span>}
+    </td>
   );
 }
 

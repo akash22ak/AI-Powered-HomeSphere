@@ -71,10 +71,26 @@ def my_interest_queue(
 ):
     return (
         db.query(models.Interest)
+        .options(joinedload(models.Interest.property))
         .filter(
             models.Interest.agent_id == current_user.user_id,
             models.Interest.status == models.InterestStatus.pending,
         )
+        .order_by(models.Interest.created_at)
+        .all()
+    )
+
+
+@router.get("/transactions", response_model=List[schemas.AgentDealOut])
+def my_closed_deals(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.agent)),
+):
+    return (
+        db.query(models.Transaction)
+        .options(joinedload(models.Transaction.property))
+        .filter(models.Transaction.agent_id == current_user.user_id)
+        .order_by(models.Transaction.transaction_date.desc())
         .all()
     )
 
@@ -104,13 +120,16 @@ def finalize_transaction(
         .filter(models.Interest.property_id == prop.property_id, models.Interest.status.in_(OPEN_LEAD))
         .all()
     )
-    if not any(lead.buyer_id == payload.buyer_id for lead in open_leads):
-        raise HTTPException(status_code=400, detail="This buyer has no open interest in the property")
+    winner = next((lead for lead in open_leads if lead.buyer_id == payload.buyer_id), None)
+    if not winner:
+        raise HTTPException(status_code=400, detail="This buyer has no open call request for the property")
 
     txn = models.Transaction(
         property_id=payload.property_id,
         buyer_id=payload.buyer_id,
         agent_id=current_user.user_id,
+        buyer_name=winner.contact_name,
+        buyer_phone=winner.contact_phone,
         final_price=payload.final_price,
         transaction_type=prop.listing_type,
     )
@@ -120,8 +139,7 @@ def finalize_transaction(
 
     # The winning lead is closed; everyone else's is rejected.
     for lead in open_leads:
-        won = lead.buyer_id == payload.buyer_id
-        lead.status = models.InterestStatus.closed if won else models.InterestStatus.rejected
+        lead.status = models.InterestStatus.closed if lead is winner else models.InterestStatus.rejected
 
     db.commit()
     db.refresh(txn)

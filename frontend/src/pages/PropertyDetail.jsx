@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useParams, Link } from "react-router-dom";
-import { MapPin, BedDouble, Ruler, Calendar, CheckCircle2 } from "lucide-react";
+import { useParams, Link, useNavigate } from "react-router-dom";
+import { MapPin, BedDouble, Ruler, Calendar, CheckCircle2, PhoneCall } from "lucide-react";
 import * as api from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import Badge from "../components/Badge";
@@ -15,7 +15,10 @@ export default function PropertyDetail() {
   const { user } = useAuth();
   const [property, setProperty] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [interestState, setInterestState] = useState({ loading: false, done: false, error: "" });
+  const navigate = useNavigate();
+  const [callForm, setCallForm] = useState(null); // null until "Request Call" is clicked
+  const [callState, setCallState] = useState({ loading: false, done: false, error: "" });
+  const isBuyer = user?.role === "buyer";
 
   useEffect(() => {
     api
@@ -24,13 +27,33 @@ export default function PropertyDetail() {
       .finally(() => setLoading(false));
   }, [id]);
 
-  const handleInterest = async () => {
-    setInterestState({ loading: true, done: false, error: "" });
+  // A buyer who already asked sees that instead of the button.
+  useEffect(() => {
+    if (!isBuyer) return;
+    api
+      .buyerInterests()
+      .then(({ data }) => {
+        if (data.some((i) => i.property_id === Number(id))) setCallState({ loading: false, done: true, error: "" });
+      })
+      .catch(() => {}); // the server still refuses duplicates
+  }, [id, isBuyer]);
+
+  const handleRequestClick = () => {
+    if (!user) {
+      navigate(`/login?next=${encodeURIComponent(`/property/${id}`)}`);
+      return;
+    }
+    setCallForm({ name: user.name || "", phone: user.phone || "" });
+  };
+
+  const handleCallSubmit = async (e) => {
+    e.preventDefault();
+    setCallState({ loading: true, done: false, error: "" });
     try {
-      await api.expressInterest(id);
-      setInterestState({ loading: false, done: true, error: "" });
+      await api.requestCall(id, callForm);
+      setCallState({ loading: false, done: true, error: "" });
     } catch (err) {
-      setInterestState({ loading: false, done: false, error: api.errorMessage(err, "Could not record interest.") });
+      setCallState({ loading: false, done: false, error: api.errorMessage(err, "Could not request the call.") });
     }
   };
 
@@ -90,30 +113,60 @@ export default function PropertyDetail() {
         <p className="text-slate-600 leading-relaxed">{property.description || "No description provided."}</p>
       </div>
 
-      {user?.role === "buyer" && property.status === "available" && (
+      {property.status === "available" && (!user || isBuyer) && (
         <div>
-          {interestState.done ? (
+          {callState.done ? (
             <p className="flex items-center gap-2 text-emerald-700 bg-emerald-50 rounded-lg px-4 py-3 font-medium">
-              <CheckCircle2 className="w-5 h-5" /> Interest recorded — an agent will reach out to you.
+              <CheckCircle2 className="w-5 h-5" /> Call requested — the agent for this property will phone you.
             </p>
+          ) : callForm ? (
+            <form onSubmit={handleCallSubmit} className="max-w-md bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+              <h2 className="font-bold text-slate-800">Who should the agent call?</h2>
+              <CallField label="Name" autoComplete="name" maxLength={120} value={callForm.name} onChange={(v) => setCallForm({ ...callForm, name: v })} />
+              <CallField label="Contact number" type="tel" autoComplete="tel" value={callForm.phone} onChange={(v) => setCallForm({ ...callForm, phone: v })} />
+              {callState.error && <p className="text-rose-600 text-sm">{callState.error}</p>}
+              <div className="flex gap-3">
+                <button
+                  type="submit"
+                  disabled={callState.loading}
+                  className="px-5 py-2.5 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700 disabled:opacity-60 transition"
+                >
+                  {callState.loading ? "Sending…" : "Confirm Request"}
+                </button>
+                <button type="button" onClick={() => setCallForm(null)} className="px-4 py-2.5 rounded-lg text-slate-600 hover:bg-slate-100 transition">
+                  Cancel
+                </button>
+              </div>
+            </form>
           ) : (
             <button
-              onClick={handleInterest}
-              disabled={interestState.loading}
-              className="px-6 py-3 rounded-xl bg-brand-600 text-white font-semibold hover:bg-brand-700 disabled:opacity-60 transition"
+              onClick={handleRequestClick}
+              className="flex items-center gap-2 px-6 py-3 rounded-xl bg-brand-600 text-white font-semibold hover:bg-brand-700 transition"
             >
-              {interestState.loading ? "Submitting…" : "Express Interest"}
+              <PhoneCall className="w-5 h-5" /> Request Call
             </button>
           )}
-          {interestState.error && <p className="text-rose-600 mt-2 text-sm">{interestState.error}</p>}
         </div>
       )}
-      {!user && (
-        <p className="text-sm text-slate-500">
-          <Link to="/login" className="text-brand-600 font-medium hover:underline">Log in as a buyer</Link> to express interest.
-        </p>
+      {property.status === "available" && user && !isBuyer && (
+        <p className="text-sm text-slate-500">Log in with a buyer account to request a call.</p>
       )}
     </div>
+  );
+}
+
+function CallField({ label, value, onChange, ...input }) {
+  return (
+    <label className="block text-sm font-medium text-slate-600">
+      {label}
+      <input
+        {...input}
+        required
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal focus:outline-none focus:ring-2 focus:ring-brand-500"
+      />
+    </label>
   );
 }
 

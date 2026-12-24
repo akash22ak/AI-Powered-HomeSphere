@@ -20,7 +20,8 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && localStorage.getItem("hs_token") && error.config?.url !== "/auth/login") {
       localStorage.removeItem("hs_token");
       localStorage.removeItem("hs_user");
-      window.location.assign("/login?expired=1");
+      const here = window.location.pathname + window.location.search;
+      window.location.assign(`/login?expired=1&next=${encodeURIComponent(here)}`);
     }
     return Promise.reject(error);
   }
@@ -35,6 +36,17 @@ export const errorMessage = (err, fallback) => {
   return detail || fallback;
 };
 
+// "3 BHK villa in Whitefield, Bangalore"
+export const propertyTitle = (p) => {
+  const type = (p.property_type || "property").replaceAll("_", " ");
+  const size = p.bhk && p.property_type !== "plot" ? `${p.bhk} BHK ` : "";
+  return `${size}${type} in ${[p.locality, p.city].filter(Boolean).join(", ")}`;
+};
+
+// Where "Post property" goes: visitors log in first, then land on the form.
+export const postPropertyLink = (user) =>
+  user ? "/dashboard/seller" : `/login?next=${encodeURIComponent("/dashboard/seller")}`;
+
 // ---------- Auth ----------
 export const signup = (payload) => api.post("/auth/signup", payload);
 export const login = (payload) => api.post("/auth/login", payload);
@@ -46,9 +58,10 @@ export const searchProperties = (params) => {
   );
   return api.get("/properties", { params: cleaned });
 };
+export const listCities = () => api.get("/properties/cities");
 export const getProperty = (id) => api.get(`/properties/${id}`);
 export const createProperty = (payload) => api.post("/properties", payload);
-export const expressInterest = (propertyId) => api.post(`/properties/${propertyId}/interest`);
+export const requestCall = (propertyId, payload) => api.post(`/properties/${propertyId}/interest`, payload);
 
 // ---------- Buyer ----------
 export const buyerTransactions = () => api.get("/buyer/transactions");
@@ -57,6 +70,7 @@ export const buyerInterests = () => api.get("/buyer/interests");
 // ---------- Agent ----------
 export const agentProperties = () => api.get("/agent/properties");
 export const agentInterests = () => api.get("/agent/interests");
+export const agentDeals = () => api.get("/agent/transactions");
 export const finalizeTransaction = (payload) => api.post("/agent/transactions", payload);
 
 // ---------- Admin ----------

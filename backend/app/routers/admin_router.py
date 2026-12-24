@@ -1,7 +1,7 @@
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth
 from ..database import get_db
@@ -90,9 +90,18 @@ def delete_agent(
     return None
 
 
-@router.get("/transactions", response_model=List[schemas.TransactionOut])
+@router.get("/transactions", response_model=List[schemas.AdminDealOut])
 def all_transactions(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
 ):
-    return db.query(models.Transaction).order_by(models.Transaction.transaction_date.desc()).all()
+    return (
+        db.query(models.Transaction)
+        .options(
+            joinedload(models.Transaction.property).joinedload(models.Property.owner),
+            joinedload(models.Transaction.buyer),
+            joinedload(models.Transaction.agent),
+        )
+        .order_by(models.Transaction.transaction_date.desc())
+        .all()
+    )

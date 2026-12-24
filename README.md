@@ -15,8 +15,9 @@ securely, on real seeded data.
 - Separate `sale_details` / `rental_details` tables (rent and sale are modeled
   as genuinely different flows, not one flag on a shared price column).
 - Structured property search/filter (city, locality, BHK, listing type, price range).
-- Buyer "express interest" flow, tracked separately from a closed deal.
-- Agent dashboard: managed properties, pending interest queue, finalize a deal
+- Buyer "Request Call" flow: saves a name and number for the listing's agent.
+  Visitors are sent to log in and brought back to the same property.
+- Agent dashboard: managed properties, call requests, closed deals, finalize a deal
   (writes a `transaction`, flips the property's status, rejects the other leads).
 - Admin dashboard: add/remove agents (removal deactivates the account and moves
   its properties and open leads to another agent), view all transactions.
@@ -137,7 +138,7 @@ instead, but only an empty one: every test wipes it.
 ## Core flows
 - Signup + login for all 4 roles, JWT-protected role-restricted endpoints.
 - Seller creates a listing → appears in search.
-- Buyer expresses interest → agent sees it in their queue.
+- Buyer requests a call → agent sees their name and number.
 - Agent finalizes a deal → transaction created, property status updates,
   property disappears from "available" search results.
 - Buyer sees the completed transaction in their dashboard.

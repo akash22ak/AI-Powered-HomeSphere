@@ -123,6 +123,9 @@ class Interest(Base):
     buyer_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
     property_id = Column(Integer, ForeignKey("properties.property_id"), nullable=False)
     agent_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+    # Who to call, as typed on the request; may differ from the buyer's account.
+    contact_name = Column(String(120))
+    contact_phone = Column(String(20))
     status = Column(Enum(InterestStatus), default=InterestStatus.pending, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -138,6 +141,10 @@ class Transaction(Base):
     property_id = Column(Integer, ForeignKey("properties.property_id"), nullable=False)
     buyer_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
     agent_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
+
+    # Copied from the winning call request when the deal closes.
+    buyer_name = Column(String(120))
+    buyer_phone = Column(String(20))
 
     final_price = Column(Float, nullable=False)
     transaction_type = Column(Enum(ListingType), nullable=False)
