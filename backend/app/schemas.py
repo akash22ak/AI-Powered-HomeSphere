@@ -347,6 +347,7 @@ class DescriptionDraft(BaseModel):
 
 class SearchText(BaseModel):
     text: str = Field(min_length=1, max_length=300)
+    listing_type: Optional[ListingType] = None  # Buy or Rent, if already chosen on the page
 
     @field_validator("text")
     @classmethod

@@ -1,6 +1,6 @@
 import axios from "axios";
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8001";
 
 const api = axios.create({ baseURL: API_BASE_URL });
 
@@ -124,7 +124,8 @@ export const requestCall = (propertyId, payload) => api.post(`/properties/${prop
 let aiCheck; // asked once per visit
 export const aiEnabled = () =>
   (aiCheck ??= api.get("/ai/status").then(({ data }) => data.enabled).catch(() => false));
-export const askSearch = (text) => api.post("/ai/search", { text });
+export const askSearch = (text, listing_type) =>
+  api.post("/ai/search", { text, ...(["sale", "rent"].includes(listing_type) && { listing_type }) });
 export const draftDescription = (facts) => api.post("/ai/description", facts);
 export const priceGuidance = (home) => api.post("/ai/price-guidance", home);
 

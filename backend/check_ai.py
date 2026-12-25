@@ -10,7 +10,7 @@ from operator import mul
 
 from app import ai, schemas
 from app.routers.ai_router import write_description
-from app.search_words import understand
+from app.search_words import read_with_ai
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -61,7 +61,7 @@ def main():
     for text, expected in SEARCHES:
         started = time.monotonic()
         try:
-            got = understand(text, PLACES).model_dump()
+            got = read_with_ai(text, PLACES).model_dump()
         except ai.AIUnavailable:
             print(f"  FAILED  {text}: no usable answer")
             continue

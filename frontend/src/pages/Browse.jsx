@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Search as SearchIcon } from "lucide-react";
 import * as api from "../api/client";
-import AskSearch from "../components/AskSearch";
+import { smartSearch } from "../api/smartSearch";
 import PropertyCard from "../components/PropertyCard";
 
 const PAGE_SIZE = 12;
@@ -14,7 +14,7 @@ const fromParams = (params) =>
 export default function Browse() {
   // The URL holds the active search, so links from other pages and Back both work.
   const [searchParams, setSearchParams] = useSearchParams();
-  const asked = useLocation().state; // set when the search came from AskSearch
+  const asked = useLocation().state; // set when a sentence was turned into filters
   const [filters, setFilters] = useState(() => fromParams(searchParams));
   const [results, setResults] = useState({ items: [], total: 0 });
   const like = searchParams.get("like");
@@ -22,6 +22,7 @@ export default function Browse() {
   const pages = Math.max(1, Math.ceil(results.total / PAGE_SIZE));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [reading, setReading] = useState(false); // working out what a typed search means
 
   useEffect(() => {
     const current = fromParams(searchParams);
@@ -47,8 +48,8 @@ export default function Browse() {
     setFilters({ ...filters, listing_type: v, ...(v === "any" && { price_min: "", price_max: "", sort: filters.sort.startsWith("price") ? "newest" : filters.sort }) });
 
   // A new search starts again from page 1.
-  const search = (next) =>
-    setSearchParams(Object.fromEntries(Object.entries(next).filter(([key, v]) => v !== EMPTY[key])));
+  const search = (next, state) =>
+    setSearchParams(Object.fromEntries(Object.entries(next).filter(([key, v]) => v !== EMPTY[key])), { state });
 
   const goToPage = (n) => {
     const params = new URLSearchParams(searchParams);
@@ -57,34 +58,43 @@ export default function Browse() {
     window.scrollTo(0, 0);
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    search(filters);
+    if (filters.q.trim() === fromParams(searchParams).q) return search(filters);
+    setReading(true);
+    const { filters: next, state } = await smartSearch(filters.q, filters);
+    setReading(false);
+    search(next, state);
   };
 
   return (
     <div className="max-w-6xl mx-auto px-6 py-10">
       <h1 className="font-display text-2xl font-bold text-slate-800 mb-6">Browse Properties</h1>
 
-      <AskSearch className="mb-4" />
-      {asked?.asked && (
-        <p className="mb-4 text-sm text-slate-600">
-          Filters set from “{asked.asked}”. Change any of them below.
-          {asked.note && ` ${asked.note}`}
-        </p>
-      )}
-
       <form
         onSubmit={handleSubmit}
-        className="bg-white border border-slate-200 rounded-2xl p-5 mb-8 grid sm:grid-cols-3 lg:grid-cols-6 gap-3"
+        className="bg-white border border-slate-200 rounded-2xl p-5 mb-8 grid sm:grid-cols-3 lg:grid-cols-5 gap-3"
       >
+        <div className="sm:col-span-3 lg:col-span-5">
+          <Input
+            label="Search"
+            maxLength={300}
+            placeholder='A city, a locality, or a sentence like "2 BHK in Pune under 50k"'
+            value={filters.q}
+            onChange={(v) => setFilters({ ...filters, q: v })}
+          />
+          {asked?.asked && (
+            <p className="mt-2 text-sm text-slate-600">
+              Filters set from “{asked.asked}”.{asked.note && ` ${asked.note}`} Change any of them below.
+            </p>
+          )}
+        </div>
         <Select
           label="Looking to"
           value={filters.listing_type}
           onChange={handleListingType}
           options={[["any", "Any"], ["sale", "Buy"], ["rent", "Rent"]]}
         />
-        <Input label="City or locality" value={filters.q} onChange={(v) => setFilters({ ...filters, q: v })} />
         <Select
           label="Property type"
           value={filters.property_type}
@@ -102,9 +112,10 @@ export default function Browse() {
 
         <button
           type="submit"
-          className="sm:col-span-3 lg:col-span-6 flex items-center justify-center gap-2 mt-1 py-2.5 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700 transition"
+          disabled={reading}
+          className="sm:col-span-3 lg:col-span-5 flex items-center justify-center gap-2 mt-1 py-2.5 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700 disabled:opacity-60 transition"
         >
-          <SearchIcon className="w-4 h-4" /> Search
+          <SearchIcon className="w-4 h-4" /> {reading ? "Searching…" : "Search"}
         </button>
       </form>
 
@@ -179,7 +190,7 @@ function PageButton(props) {
   );
 }
 
-function Input({ label, type = "text", value, onChange, disabled }) {
+function Input({ label, type = "text", value, onChange, disabled, placeholder, maxLength }) {
   return (
     <label className="text-sm">
       <span className="block text-slate-500 mb-1">{label}</span>
@@ -187,7 +198,8 @@ function Input({ label, type = "text", value, onChange, disabled }) {
         type={type}
         value={value}
         disabled={disabled}
-        placeholder={disabled ? "Pick Buy or Rent" : undefined}
+        maxLength={maxLength}
+        placeholder={disabled ? "Pick Buy or Rent" : placeholder}
         onChange={(e) => onChange(e.target.value)}
         className="w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-brand-500"
       />

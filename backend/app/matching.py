@@ -15,8 +15,7 @@ from . import ai, models
 from .database import SessionLocal
 
 log = logging.getLogger(__name__)
-# BATCH = 8
-BATCH = 2
+BATCH = 8
 
 
 def listing_text(p: models.Property) -> str:

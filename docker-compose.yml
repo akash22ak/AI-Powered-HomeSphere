@@ -31,7 +31,7 @@ services:
     volumes:
       - homesphere_uploads:/app/uploads
     ports:
-      - "8000:8000"
+      - "8001:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -62,7 +62,7 @@ services:
     build:
       context: ./frontend
       args:
-        VITE_API_BASE_URL: http://localhost:8000
+        VITE_API_BASE_URL: http://localhost:8001
     ports:
       - "5173:80"
     depends_on:

@@ -1,16 +1,26 @@
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Thread
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from . import ai
 from .routers import auth_router, properties_router, agent_router, buyer_router, admin_router, seller_router, locality_router, ai_router
 
 # The schema is managed by Alembic: run `alembic upgrade head` before starting.
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 
-app = FastAPI(title="HomeSphere API", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    Thread(target=ai.get_ready, daemon=True).start()  # not waited for: the site works without the AI
+    yield
+
+
+app = FastAPI(title="HomeSphere API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

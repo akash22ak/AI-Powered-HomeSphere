@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import * as api from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import AskSearch from "../components/AskSearch";
+import { smartSearch } from "../api/smartSearch";
 import PropertyCard from "../components/PropertyCard";
 
 const SLIDES = [
@@ -37,6 +37,7 @@ export default function Home() {
   const [tab, setTab] = useState(TABS[0]);
   const [type, setType] = useState("");
   const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
   const [cities, setCities] = useState([]);
   const [latest, setLatest] = useState([]);
 
@@ -56,12 +57,11 @@ export default function Home() {
   const postLink = api.postPropertyLink(user);
   const move = (step) => setSlide((slide + step + SLIDES.length) % SLIDES.length);
 
-  const handleSearch = (e) => {
+  const handleSearch = async (e) => {
     e.preventDefault();
-    const params = new URLSearchParams(tab.params);
-    if (type && tab.key !== "plots") params.set("property_type", type);
-    if (query.trim()) params.set("q", query.trim());
-    navigate(`/browse?${params}`);
+    setSearching(true);
+    const { filters, state } = await smartSearch(query, { ...(type && { property_type: type }), ...tab.params });
+    navigate(`/browse?${new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== ""))}`, { state });
   };
 
   return (
@@ -115,19 +115,19 @@ export default function Home() {
           <label className="flex-1 flex items-center gap-3 px-3 sm:border-l border-slate-200">
             <Search className="w-5 h-5 text-slate-400 shrink-0" />
             <input
-              aria-label="City or locality"
+              aria-label="Search"
+              maxLength={300}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder='Search a city or locality, e.g. "Whitefield"'
+              placeholder='Try "Whitefield" or "2 BHK in Pune under 50k"'
               className="w-full py-2.5 focus:outline-none"
             />
           </label>
-          <button type="submit" className="px-6 py-2.5 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700 transition">
-            Search
+          <button type="submit" disabled={searching} className="px-6 py-2.5 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700 disabled:opacity-60 transition">
+            {searching ? "Searching…" : "Search"}
           </button>
         </div>
       </form>
-      <AskSearch className="mt-4 mx-4 lg:mx-auto max-w-4xl" />
 
       <section className="max-w-6xl mx-auto px-6 pt-14">
         <Eyebrow>Get started with exploring real estate options</Eyebrow>

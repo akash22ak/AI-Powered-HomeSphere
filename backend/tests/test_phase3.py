@@ -3,7 +3,7 @@ import json
 import pytest
 
 from app import ai, matching
-from app.search_words import understand
+from app.search_words import read_with_ai, understand
 from conftest import post_listing
 
 
@@ -14,7 +14,7 @@ class FakeOllama:
         self.answers, self.sent = {}, []
         self.models = {"qwen3:8b", "qwen3-embedding:8b"}
 
-    def post(self, path, body):
+    def post(self, path, body, timeout=120):
         self.sent.append(body)
         if path == "/api/embed":
             # Two made-up meanings are enough: how quiet and how busy a text is.
@@ -48,7 +48,7 @@ HOME = {"listing_type": "sale", "city": "pune", "locality": "wakad", "property_t
 def test_everything_else_works_without_ollama(client, account):
     seller = account("seller", "s")
     assert client.get("/ai/status").json() == {"enabled": False}
-    assert client.post("/ai/search", json={"text": "2bhk in pune"}).status_code == 503
+    assert client.post("/ai/search", json={"text": "2bhk under 50k"}).json()["price_max"] == 50000
     assert seller.post("/ai/description", json={"listing_type": "sale", "city": "Pune"}).status_code == 503
     for price in (5e6, 6e6, 7e6, 8e6):
         post_listing(seller, sale(price))
@@ -117,7 +117,9 @@ def test_search_endpoint(client, account, ollama):
     ask = lambda text: client.post("/ai/search", json={"text": text})
 
     assert client.get("/ai/status").json() == {"enabled": True}
-    assert ask("2 bhk in pune").status_code == 503  # the model gave nothing usable
+    assert ask("2 bhk in pune under 50k").json()["price_max"] == 50000
+    assert not ollama.sent  # ordinary searches don't wait for the model
+    assert ask("quiet 2 bhk in pune").json()["wishes"] == ["quiet"]  # the model gave nothing usable
     ollama.answers["SearchReading"] = {"city": "Pune", "bhk": 2, "wishes": ["quiet"]}
     found = ask("quiet 2 bhk in pune").json()
     assert (found["city"], found["bhk"], found["wishes"], found["listing_type"]) == ("Pune", 2, ["quiet"], None)
@@ -161,7 +163,21 @@ PLACES = {"Pune": ["Wakad", "Kothrud"], "Bangalore": ["Whitefield"], "Jaipur": [
 ])
 def test_model_mistakes_are_corrected(ollama, text, model_said, expected):
     ollama.answers["SearchReading"] = model_said
-    got = understand(text, PLACES).model_dump()
+    got = read_with_ai(text, PLACES).model_dump()
+    assert {key: got[key] for key in expected} == expected
+
+
+@pytest.mark.parametrize("text, selected, expected", [
+    ("2BHK in Pune under 50K", "sale", {"city": "Pune", "bhk": 2, "price_max": 50000, "listing_type": "rent", "wishes": []}),
+    ("cheapest flats in banglore", "sale", {"city": "Bangalore", "property_type": "apartment", "sort": "price_low", "listing_type": "sale"}),
+    ("Pune me 2 bhk kiraye par 50 hazar tak", None, {"city": "Pune", "price_max": 50000, "listing_type": "rent", "wishes": []}),
+    ("3 bhk and above, 40-60 lakh, whitefield", None, {"locality": "Whitefield", "bhk": 3, "bhk_or_more": True, "price_min": 4000000, "price_max": 6000000}),
+    ("2 bhk min 50 lakh", None, {"bhk_or_more": False, "price_min": 5000000, "price_max": None}),
+    ("quiet 2 bhk in pune", None, {"city": "Pune", "bhk": 2, "wishes": ["quiet"]}),
+    ("white", None, {"city": None, "locality": None, "wishes": []}),  # left to the normal place search
+])
+def test_sentences_work_without_ai(text, selected, expected):
+    got = understand(text, PLACES, selected).model_dump()
     assert {key: got[key] for key in expected} == expected
 
 
@@ -200,7 +216,7 @@ def test_best_match_order(client, account, ollama):
 
 def test_hourly_limit_is_per_person(client, account, ollama, monkeypatch):
     monkeypatch.setattr(ai, "HOURLY_LIMIT", 2)
-    ollama.answers["SearchReading"] = {"city": "Pune"}
-    codes = [client.post("/ai/search", json={"text": "pune"}).status_code for _ in range(3)]
-    assert codes == [200, 200, 429]
-    assert account("buyer", "b").post("/ai/search", json={"text": "pune"}).status_code == 200
+    ollama.answers["SearchReading"] = {"wishes": ["calm"]}
+    wishes = [client.post("/ai/search", json={"text": "quiet flat"}).json()["wishes"] for _ in range(3)]
+    assert wishes == [["calm"], ["calm"], ["quiet"]]  # over the limit, search goes on without the model
+    assert account("buyer", "b").post("/ai/search", json={"text": "quiet flat"}).json()["wishes"] == ["calm"]

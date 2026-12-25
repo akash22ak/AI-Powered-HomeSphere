@@ -19,8 +19,8 @@ python check_ai.py          # optional: tries both models on sample questions
 With Docker: `docker compose exec api python -m app.matching`. On Linux, Ollama must also
 listen outside localhost (`OLLAMA_HOST=0.0.0.0`).
 
-- **Plain-language search:** "2 BHK for rent in Pune under 30k" becomes normal search
-  filters the visitor can change. Prices, places and bedrooms are checked against the text.
+- **Plain-language search:** the search box takes a place or a sentence. Rules read the usual
+  ones ("2 BHK in Pune under 50k") at once, without AI. The AI is asked only about other words.
 - **Search by meaning:** wishes without a filter ("quiet, lots of greenery") put the
   best-fitting listings first, going by what each listing says. New listings are read when
   an admin approves them.
@@ -29,8 +29,8 @@ listen outside localhost (`OLLAMA_HOST=0.0.0.0`).
 - **Price guidance:** the range is calculated from similar listings on the site (the middle
   half of their asking prices per sqft). The AI only words the explanation.
 
-Without Ollama, the search box and the writer are hidden and everything else works,
-including the price range. Models and address are set in `.env` (see `.env.example`).
+Without Ollama, the writer is hidden and everything else works, including sentence search and
+the price range. The backend window says at startup whether the AI is on, and if not, why. Models and address are set in `.env` (see `.env.example`).
 
 ## What's included
 - Role-based auth (buyer / seller / agent / admin) with hashed passwords + JWT.
@@ -128,7 +128,7 @@ docker compose run --rm seed
 
 Then open:
 - React app: http://localhost:5173
-- API docs (Swagger): http://localhost:8000/docs
+- API docs (Swagger): http://localhost:8001/docs
 
 **Demo login** (all seeded users share the same password):
 ```
@@ -149,7 +149,7 @@ python -m venv .venv
 source .venv/bin/activate       # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 alembic upgrade head            # also upgrades a database made by an older version
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload --port 8001
 
 # Seed (separate terminal, same venv; safe to re-run)
 cd seed
@@ -158,7 +158,7 @@ python seed.py
 # Frontend (separate terminal)
 cd frontend
 npm ci
-cp .env.example .env   # set VITE_API_BASE_URL=http://localhost:8000
+cp .env.example .env   # set VITE_API_BASE_URL=http://localhost:8001
 npm run dev
 ```
 

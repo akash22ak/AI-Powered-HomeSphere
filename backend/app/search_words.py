@@ -1,4 +1,4 @@
-"""Turns a search in everyday words into filters: the model reads it, then plain rules check the result."""
+"""Turns a search in everyday words into filters: rules read the usual ones, and the AI helps with the rest."""
 import json
 import re
 from difflib import SequenceMatcher
@@ -28,26 +28,117 @@ OTHER_NAMES = {
     "bengaluru": "Bangalore", "blr": "Bangalore", "bombay": "Mumbai", "poona": "Pune",
     "hyd": "Hyderabad", "secunderabad": "Hyderabad", "kovai": "Coimbatore",
 }
+# "2 BHK", "3+ bedrooms", "2-3 bhk"
+BEDROOMS = r"(\d+)\s*((?:-|to\b|or\b)\s*\d+)?\s*(\+)?\s*(?:or more\s*)?-?\s*(?:bhk|bed(?:room)?s?)\b(?:\s*(?:\+|or more|and above|plus))?"
 UNITS = {"k": 1e3, "th": 1e3, "ha": 1e3, "l": 1e5, "la": 1e5, "c": 1e7, "cr": 1e7}
 UNIT = r"(k|thousand|hazaa?r|l|lakhs?|lacs?|cr|crores?)\b"
 RENT = re.compile(r"\b(rent|rental|renting|lease|kiraya|kiraye|kiraaye|tenant)\b", re.I)
 SALE = re.compile(r"\b(buy|buying|sale|purchase|kharid\w*)\b", re.I)
 
 
-def understand(text: str, places: dict[str, list[str]]) -> schemas.SearchFilters:
-    """`places` is {city: [localities]} with listings. Raises AIUnavailable."""
+KINDS = {
+    "apartment": r"flats?|apartments?", "villa": r"villas?", "plot": r"plots?|land",
+    "independent_house": r"independent houses?|houses?|kothis?",
+}
+SORTS = {
+    "price_low": r"cheap(?:est)?|lowest price|(?:sabse )?sast[aei]", "newest": r"newest|latest",
+    "price_high": r"most expensive|costliest", "area": r"biggest|largest",
+}
+# Cities people ask for even while there are no listings there.
+MORE_CITIES = ["Delhi", "Noida", "Gurgaon", "Chennai", "Kolkata", "Ahmedabad", "Pune", "Mumbai", "Bangalore", "Hyderabad"]
+# Words that add nothing once the rest has been read.
+FILLER = set("""a all an and any around about at available below between budget by chahiye find for from ghar hai home homes
+i in inr is ka ke ki kam least less looking main max maximum me mein min minimum month monthly more my near need of on or over
+above par pe per please price properties property residential rs rupees se search show some tak than the to under up upar upto
+want with within zyada bhk""".split())
+
+
+def understand(text, places, selected=None, may_ask=lambda: True) -> schemas.SearchFilters:
+    """
+    `places` is {city: [localities]} with listings, `selected` the Buy or Rent already chosen on the page.
+    Rules read what they can, at once. The AI is asked only when they leave words unread, and isn't required.
+    """
+    known = {city: [name for name in names if name] for city, names in places.items()}
+    plain, unread = _read_plainly(text, known, selected)
+    if not unread or not ai.enabled() or not may_ask():
+        return plain
+    try:
+        return read_with_ai(text, known, selected, timeout=30)
+    except ai.AIUnavailable:
+        return plain
+
+
+def _read_plainly(text: str, places: dict[str, list[str]], selected=None) -> tuple[schemas.SearchFilters, list[str]]:
+    """The filters the rules can read, and the words they couldn't."""
+    f = schemas.SearchFilters()
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    names = [name.lower() for city, near in places.items() for name in (city, *near)]
+    if words and all(any(word in name for name in names) for word in words) and not _find_place(text, places)[0]:
+        return f, []  # part of a place name, such as "white": the normal search handles that
+
+    f.city, f.locality, rest = _find_place(text, places)
+    rest = RENT.sub(" ", SALE.sub(" ", rest))
+    for field, options in (("property_type", KINDS), ("sort", SORTS)):
+        for value, pattern in options.items():
+            if getattr(f, field) is None and re.search(rf"\b(?:{pattern})\b", rest):
+                setattr(f, field, value)
+                rest = re.sub(rf"\b(?:{pattern})\b", " ", rest)
+    _check_bedrooms(f, text)
+    rest = re.sub(BEDROOMS, " ", rest)
+    amounts, rest = _money(rest)
+    if len(amounts) > 1:
+        f.price_min, f.price_max = min(amounts), max(amounts)
+    elif amounts:
+        setattr(f, "price_min" if _is_minimum(text) else "price_max", amounts[0])
+    _check_type(f, text, selected)
+
+    unread = [word for word in re.findall(r"\w+", rest) if word not in FILLER]
+    if unread and any((f.city, f.property_type, f.bhk, amounts, f.sort)):
+        f.wishes = [" ".join(unread)[:80]]  # the page says when these aren't part of the results
+    return f, unread
+
+
+def _find_place(text: str, places: dict[str, list[str]]) -> tuple[Optional[str], Optional[str], str]:
+    """City, locality, and the text without them. A locality found in two cities needs the city as well."""
+    rest = " " + text.lower() + " "
+    cities = {c.lower(): c for c in MORE_CITIES} | OTHER_NAMES | {c.lower(): c for c in places}
+
+    def take(names) -> Optional[str]:
+        nonlocal rest
+        for name in sorted(names, key=len, reverse=True):
+            pattern = r"\b" + r"\s*".join(map(re.escape, re.findall(r"\w+", name.lower()))) + r"\b"
+            if re.search(pattern, rest):
+                rest = re.sub(pattern, " ", rest, count=1)
+                return name
+        for word in re.findall(r"[a-z]{5,}", rest):  # a typo, such as "banglore"
+            for name in names:
+                if word not in FILLER and SequenceMatcher(None, word, name.lower()).ratio() >= 0.85:
+                    rest = re.sub(rf"\b{word}\b", " ", rest, count=1)
+                    return name
+        return None
+
+    said = take(list(cities))
+    city = cities[said] if said else None
+    locality = take(places.get(city, []) if city else sorted({name for near in places.values() for name in near}))
+    if locality and not city:
+        homes = [c for c, near in places.items() if locality in near]
+        city = homes[0] if len(homes) == 1 else None
+    return city, locality, rest
+
+
+def read_with_ai(text, places, selected=None, timeout=120) -> schemas.SearchFilters:
+    """The model reads it, then rules check the result. Raises AIUnavailable."""
     known = {city: [name for name in names if name] for city, names in places.items()}
     found = ai.ask(
         PROMPT, f"PLACES: {json.dumps(known, ensure_ascii=False)}\nSEARCH: {json.dumps(text, ensure_ascii=False)}",
-        schemas.SearchReading,
+        schemas.SearchReading, timeout=timeout,
     )
     filters = schemas.SearchFilters(**found.model_dump())
-    plain = text.isascii()  # the checks below read English letters only
-    if plain:
+    if text.isascii():  # the checks below read English letters only
         _check_place(filters, text, known)
         _check_bedrooms(filters, text)
         _check_prices(filters, text)
-    _check_type(filters, text)
+    _check_type(filters, text, selected)
     filters.wishes = [w.strip()[:80] for w in filters.wishes if w.strip()][:5]
     return filters
 
@@ -60,6 +151,10 @@ def _check_place(f: schemas.SearchFilters, text: str, places: dict[str, list[str
     if f.city and f.city.lower() in localities:
         f.city, f.locality = localities[f.city.lower()]
 
+    city, locality, _ = _find_place(text, places)
+    if locality:
+        f.city, f.locality = city, locality
+        return
     if f.locality and not _mentioned(f.locality, text):
         f.locality = None  # the model made it up
     if f.locality and f.locality.lower() in localities:
@@ -82,33 +177,47 @@ def _mentioned(place: str, text: str) -> bool:
 
 
 def _check_bedrooms(f: schemas.SearchFilters, text: str) -> None:
-    said = re.search(r"(\d+)\s*(?:(?:-|to|or)\s*\d+)?\s*(\+)?\s*(?:or more\s*)?-?\s*(?:bhk|bed)", text, re.I)
+    said = re.search(BEDROOMS, text, re.I)
     if said:
         f.bhk = int(said[1])
-        f.bhk_or_more = bool(said[2]) or bool(
-            re.search(r"at ?least|minimum|\bmin\b|or more|kam se kam|\d\s*(-|to|or)\s*\d+\s*(bhk|bed)", text, re.I)
-        )
+        f.bhk_or_more = bool(said[2] or said[3]) or bool(re.search(
+            r"(at ?least|min(imum)?|kam se kam)\s*\d+\s*-?\s*(bhk|bed)|(bhk|bed\w*)\s*(\+|or more|and above|plus)", text, re.I
+        ))
     elif not re.search(r"bhk|bed|room|single|double|triple", text, re.I):
         f.bhk = None
     if f.property_type == "plot" or not f.bhk or not 1 <= f.bhk <= 20:
         f.bhk, f.bhk_or_more = None, False
 
 
-def _amounts(text: str) -> list[float]:
-    """The sums of money in a text: "40-60 lakh" gives both, and "1500 sqft" gives none."""
-    text = text.lower().replace(",", "")
-    text = re.sub(rf"(\d+(?:\.\d+)?)\s*(?:-|to|and|se)\s*(\d+(?:\.\d+)?)\s*{UNIT}", r"\1 \3 \2 \3", text)
+def _money(text: str) -> tuple[list[float], str]:
+    """The sums of money in a text, and the text without them. "1500 sqft" isn't one."""
+    text = re.sub(r"(?<=\d),(?=\d)", "", text.lower())
+    text = re.sub(rf"(\d+(?:\.\d+)?)\s*(?:-|to|and|se|\s)\s*(\d+(?:\.\d+)?)\s*{UNIT}", r"\1 \3 to \2 \3", text)
     found = []
-    for number, unit in re.findall(rf"(\d+(?:\.\d+)?)\s*(?:{UNIT})?(?!\d|\.\d|\s*(?:sq|bhk|bed))", text):
-        value = float(number) * (UNITS.get(unit[:2]) or UNITS.get(unit[:1]) or 1)
-        if value >= 1000:
-            found.append(value)
-    return found
+
+    def take(match):
+        unit = match[2] or ""
+        value = float(match[1]) * (UNITS.get(unit[:2]) or UNITS.get(unit[:1]) or 1)
+        if value < 1000:
+            return match[0]
+        found.append(value)
+        return " "
+
+    rest = re.sub(rf"(\d+(?:\.\d+)?)\s*(?:{UNIT})?(?!\d|\.\d|\s*(?:sq|bhk|bed))", take, text)
+    return found, rest
+
+
+def _is_minimum(text: str) -> bool:
+    """Whether the amount is where prices start, as in "above 40k"."""
+    return bool(re.search(
+        r"\b(above|over|more than|from|starting|at ?least|min(imum)?)\s+(rs\.?|inr|₹)?\s*[\d,.]+(?![\d,.]|\s*-?\s*(bhk|bed))|\bse (zyada|upar)\b",
+        text, re.I,
+    ))
 
 
 def _check_prices(f: schemas.SearchFilters, text: str) -> None:
     """Small models lose zeros in lakhs and crores, so the amounts are read from the text itself."""
-    amounts = _amounts(text)
+    amounts = _money(text)[0]
     if not amounts:
         if not re.search(r"lakh|lac|crore|thousand|hazaa?r", text, re.I):
             f.price_min = f.price_max = None
@@ -124,13 +233,13 @@ def _check_prices(f: schemas.SearchFilters, text: str) -> None:
         f.price_max = max(amounts)  # a bare amount is nearly always a budget
     if f.price_min and f.price_max and f.price_min >= f.price_max:
         # The model used one amount twice; the words around it say which way it goes.
-        if re.search(r"\b(above|over|more than|from|minimum|se zyada|se upar)\b", text, re.I):
+        if _is_minimum(text):
             f.price_max = None
         else:
             f.price_min = None
 
 
-def _check_type(f: schemas.SearchFilters, text: str) -> None:
+def _check_type(f: schemas.SearchFilters, text: str, selected=None) -> None:
     rent, sale = bool(RENT.search(text)), bool(SALE.search(text))
     price: Optional[float] = f.price_max or f.price_min
     if rent != sale:
@@ -139,9 +248,9 @@ def _check_type(f: schemas.SearchFilters, text: str) -> None:
         # Not stated, but monthly rents and sale prices are far apart.
         f.listing_type = "rent" if price < 500_000 else "sale"
     elif not text.isascii():
-        pass  # trust the model with scripts these rules can't read
+        f.listing_type = f.listing_type or selected  # trust the model with scripts these rules can't read
     else:
-        f.listing_type = None
+        f.listing_type = selected
     if f.listing_type is None and f.sort in ("price_low", "price_high"):
         f.sort = None
         f.note = "To sort by price, choose Buy or Rent first."

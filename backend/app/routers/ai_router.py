@@ -83,7 +83,7 @@ def draft_description(
 
 @router.post("/search", response_model=schemas.SearchFilters)
 def search_filters(payload: schemas.SearchText, db: Session = Depends(get_db), who: str = Depends(_limited)):
-    """Plain words to search filters. The search itself is the normal one."""
+    """A place or a sentence to search filters. Works without the AI too, which only helps with unusual words."""
     places: dict[str, list[str]] = {}
     for city, locality in (
         db.query(models.Property.city, models.Property.locality)
@@ -97,7 +97,8 @@ def search_filters(payload: schemas.SearchText, db: Session = Depends(get_db), w
     ):
         places.setdefault(city, []).append(locality)
     db.close()
-    return _answer(who, understand, payload.text, places)
+    selected = payload.listing_type and payload.listing_type.value
+    return understand(payload.text, places, selected, may_ask=lambda: ai.allow(who))
 
 
 @router.post("/price-guidance", response_model=schemas.PriceGuidance)
