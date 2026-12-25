@@ -162,6 +162,7 @@ class PropertyOut(BaseModel):
 class PropertyPage(BaseModel):
     items: List[PropertyOut]
     total: int
+    matched: bool = False  # sorted by how well they fit `like`
 
 
 class SellerPropertyOut(PropertyOut):
@@ -316,6 +317,86 @@ class AdminDealOut(TransactionOut):
 class AgentAssignmentCreate(BaseModel):
     agent_id: int
     property_id: int
+
+
+# ---------- AI help ----------
+
+class ListingFacts(BaseModel):
+    """What the description writer may use. Address, RERA number and price are left out on purpose."""
+    listing_type: ListingType
+    city: str = Field(min_length=1, max_length=100)
+    locality: OptionalText(150) = None
+    property_type: OptionalText(50) = None
+    bhk: Optional[int] = None
+    area_sqft: Optional[float] = None
+    project_name: OptionalText(150) = None
+    builder_name: OptionalText(150) = None
+    highlights: List[Annotated[str, Field(max_length=300)]] = Field(default=[], max_length=20)
+    amenities: List[Annotated[str, Field(max_length=60)]] = Field(default=[], max_length=50)
+    possession_status: Optional[Literal["ready", "under_construction"]] = None
+    possession_date: Optional[date] = None
+    no_brokerage: bool = False
+    furnishing_status: OptionalText(50) = None
+    year_of_construction: Optional[int] = None
+    seller_notes: OptionalText(5000) = Field(default=None, validation_alias="description")
+
+
+class DescriptionDraft(BaseModel):
+    description: str
+
+
+class SearchText(BaseModel):
+    text: str = Field(min_length=1, max_length=300)
+
+    @field_validator("text")
+    @classmethod
+    def clean_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Say what you are looking for")
+        return value.strip()
+
+
+class SearchReading(BaseModel):
+    """What the model fills in."""
+    listing_type: Optional[Literal["sale", "rent"]] = None
+    property_type: Optional[Literal["apartment", "villa", "independent_house", "plot"]] = None
+    city: Optional[str] = None
+    locality: Optional[str] = None
+    bhk: Optional[int] = None
+    bhk_or_more: bool = False
+    price_min: Optional[float] = None
+    price_max: Optional[float] = None
+    sort: Optional[Literal["newest", "price_low", "price_high", "area"]] = None
+    wishes: List[str] = []  # what no filter covers, such as "quiet"
+
+
+class SearchFilters(SearchReading):
+    note: Optional[str] = None
+
+
+class PriceQuestion(BaseModel):
+    listing_type: ListingType
+    city: str = Field(min_length=1, max_length=100)
+    locality: OptionalText(150) = None
+    property_type: OptionalText(50) = None
+    bhk: Optional[int] = None
+    area_sqft: float = Field(gt=0)
+    furnishing_status: OptionalText(50) = None
+    year_of_construction: Optional[int] = None
+    property_id: Optional[int] = None  # when editing, so a listing isn't compared with itself
+    explain: bool = False  # let the AI word the explanation, which takes longer
+
+
+class PriceExplanation(BaseModel):
+    explanation: str
+
+
+class PriceGuidance(BaseModel):
+    count: int
+    low: Optional[float] = None  # empty when there are too few similar listings
+    mid: Optional[float] = None
+    high: Optional[float] = None
+    explanation: Optional[str] = None
 
 
 # ---------- Locality reviews ----------

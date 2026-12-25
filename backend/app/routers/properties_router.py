@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
-from .. import models, schemas, auth
+from .. import ai, matching, models, schemas, auth
 from ..database import get_db
 
 router = APIRouter(prefix="/properties", tags=["properties"])
@@ -46,11 +46,19 @@ def search_properties(
     price_min: Optional[float] = None,
     price_max: Optional[float] = None,
     status_filter: Optional[models.PropertyStatus] = Query(default=models.PropertyStatus.available, alias="status"),
-    sort: Literal["newest", "price_low", "price_high", "area"] = "newest",
+    like: Optional[str] = Query(default=None, max_length=300, description="Wishes in words, for sort=match"),
+    sort: Literal["newest", "price_low", "price_high", "area", "match"] = "newest",
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=12, ge=1, le=50),
     db: Session = Depends(get_db),
 ):
+    wish = None
+    if sort == "match" and like and like.strip():
+        try:
+            wish = ai.embed_wish(like.strip().lower())  # before the database is used, as it can take a while
+        except ai.AIUnavailable:
+            pass  # newest first, and `matched` says so
+
     # Sale prices and monthly rents aren't comparable, so a range needs a type.
     uses_price = price_min is not None or price_max is not None or sort in ("price_low", "price_high")
     if listing_type is None and uses_price:
@@ -102,8 +110,14 @@ def search_properties(
 
     total = query.count()
     # The id breaks ties, so no listing repeats or goes missing between pages.
+    query = query.order_by(*order, models.Property.property_id.desc())
+    if wish:
+        ids = matching.rank(db, [i for (i,) in query.with_entities(models.Property.property_id)], wish)
+        page_ids = ids[(page - 1) * page_size:page * page_size]
+        found = {p.property_id: p for p in query.filter(models.Property.property_id.in_(page_ids))}
+        return {"items": [found[i] for i in page_ids], "total": total, "matched": True}
     items = (
-        query.order_by(*order, models.Property.property_id.desc())
+        query
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ImagePlus, Pencil, Plus, X } from "lucide-react";
+import { ImagePlus, Pencil, Plus, Sparkles, X } from "lucide-react";
 import * as api from "../api/client";
 import { BASIC, LIFESTYLE } from "../amenities";
 import Badge from "../components/Badge";
+import PriceGuide from "../components/PriceGuide";
 
 const MAX_PHOTOS = 10;
 const MAX_PLANS = 10;
@@ -178,9 +179,36 @@ function ListingForm({ listing, onSaved, onCancel }) {
   const [newPlans, setNewPlans] = useState([]);
   const [status, setStatus] = useState({ loading: false, error: "" });
   const picker = useRef(null);
+  const [ai, setAi] = useState({ enabled: false, loading: false, error: "", before: null }); // before: the text a draft replaced
+
+  useEffect(() => {
+    api.aiEnabled().then((enabled) => setAi((current) => ({ ...current, enabled })));
+  }, []);
 
   const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
   const plot = form.property_type === "plot";
+  const priceField = form.listing_type === "sale" ? "sale_price" : "monthly_rent";
+
+  // The seller's own words go along as notes, and Undo brings them back.
+  const handleDraft = async () => {
+    const before = form.description;
+    setAi({ ...ai, loading: true, error: "" });
+    try {
+      const { address: _, sale_detail: sale, rental_detail: rental, ...facts } = toPayload(form, listing);
+      const { data } = await api.draftDescription({
+        ...facts, year_of_construction: sale?.year_of_construction, furnishing_status: rental?.furnishing_status,
+      });
+      setForm((current) => ({ ...current, description: data.description }));
+      setAi({ enabled: true, loading: false, error: "", before });
+    } catch (err) {
+      setAi({ ...ai, loading: false, error: api.errorMessage(err, "Could not write a draft.") });
+    }
+  };
+
+  const handleUndoDraft = () => {
+    setForm({ ...form, description: ai.before });
+    setAi({ ...ai, before: null });
+  };
 
   const handlePick = (e) => {
     const picked = [...files, ...e.target.files];
@@ -310,12 +338,44 @@ function ListingForm({ listing, onSaved, onCancel }) {
           </div>
         )}
 
+        <PriceGuide
+          home={{
+            listing_type: form.listing_type, city: form.city.trim(), locality: form.locality.trim(),
+            property_type: form.property_type, bhk: plot ? null : number(form.bhk), area_sqft: number(form.area_sqft),
+            furnishing_status: form.listing_type === "rent" && !plot ? form.furnishing_status : null,
+            year_of_construction: form.listing_type === "sale" && !plot ? number(form.year_of_construction) : null,
+            property_id: listing?.property_id,
+          }}
+          onUse={(amount) => setForm({ ...form, [priceField]: amount })}
+        />
+
+        {ai.enabled && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            <button
+              type="button"
+              onClick={handleDraft}
+              disabled={ai.loading || !form.city.trim()}
+              className="flex items-center gap-1.5 font-medium text-brand-700 hover:underline disabled:text-slate-400 disabled:no-underline"
+            >
+              <Sparkles className="w-4 h-4" /> {ai.loading ? "Writing…" : "Write the description with AI"}
+            </button>
+            {ai.before !== null && <button type="button" onClick={handleUndoDraft} className="text-slate-500 hover:text-slate-800 underline">Undo</button>}
+            <span className="text-xs text-slate-500">
+              {ai.before !== null
+                ? "Check that every detail is true before you post it."
+                : "Uses what you've filled in, including the details further down. Add your own notes first for a better draft."}
+            </span>
+            {ai.error && <p role="alert" className="w-full text-rose-600">{ai.error}</p>}
+          </div>
+        )}
+
         <label className="block text-sm font-medium text-slate-600">
           Description
           <textarea
             value={form.description}
             onChange={set("description")}
-            rows={4}
+            readOnly={ai.loading}
+            rows={ai.before !== null ? 8 : 4}
             className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-normal focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
         </label>

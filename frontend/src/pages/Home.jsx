@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import * as api from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import AskSearch from "../components/AskSearch";
 import PropertyCard from "../components/PropertyCard";
 
 const SLIDES = [
@@ -126,6 +127,7 @@ export default function Home() {
           </button>
         </div>
       </form>
+      <AskSearch className="mt-4 mx-4 lg:mx-auto max-w-4xl" />
 
       <section className="max-w-6xl mx-auto px-6 pt-14">
         <Eyebrow>Get started with exploring real estate options</Eyebrow>

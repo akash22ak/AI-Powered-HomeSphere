@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .routers import auth_router, properties_router, agent_router, buyer_router, admin_router, seller_router, locality_router
+from .routers import auth_router, properties_router, agent_router, buyer_router, admin_router, seller_router, locality_router, ai_router
 
 # The schema is managed by Alembic: run `alembic upgrade head` before starting.
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
@@ -26,6 +26,7 @@ app.include_router(buyer_router.router)
 app.include_router(admin_router.router)
 app.include_router(seller_router.router)
 app.include_router(locality_router.router)
+app.include_router(ai_router.router)
 
 Path(seller_router.UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=seller_router.UPLOAD_DIR), name="uploads")

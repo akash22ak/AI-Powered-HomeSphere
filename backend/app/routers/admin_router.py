@@ -1,9 +1,9 @@
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
-from .. import models, schemas, auth
+from .. import matching, models, schemas, auth
 from ..database import get_db
 from .agent_router import OPEN_LEAD, assign_unassigned_listings, rejected_leads
 
@@ -113,6 +113,7 @@ def listings_to_review(
 def review_listing(
     property_id: int,
     payload: schemas.ReviewDecision,
+    tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
 ):
@@ -131,6 +132,8 @@ def review_listing(
         prop.review_note = payload.note.strip()
     db.commit()
     db.refresh(prop)
+    if payload.approve:
+        tasks.add_task(matching.refresh_quietly, property_id)
     return prop
 
 

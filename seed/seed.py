@@ -8,8 +8,9 @@ This is a *starter* seed (hand-curated, small) — swapping in the full Kaggle
 sale/rental datasets is a follow-up step once Phase 1's schema is confirmed
 stable, since real datasets need column-mapping/cleaning work first.
 
-Safe to re-run: existing demo users and listings are kept. Demo
-listings from an older version get the newer property-page details filled in.
+Safe to re-run: existing demo users and listings are kept. Demo listings from an
+older version get realistic prices (once), similar listings to compare with, and
+the newer property-page details.
 
 Run `alembic upgrade head` in backend/ first, then:
     DATABASE_URL=postgresql://... python3 seed.py
@@ -17,12 +18,13 @@ Run `alembic upgrade head` in backend/ first, then:
 import os
 import sys
 import random
-from datetime import date
+from datetime import date, datetime, timedelta
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 
 from app.database import SessionLocal
 from app import models, auth
+from app.routers.agent_router import assign_unassigned_listings
 
 random.seed(42)
 
@@ -39,6 +41,20 @@ CITIES = {
     "Nagpur": ["Dharampeth", "Sadar", "Manish Nagar"],
 }
 
+# Rough demo prices per sqft, only meant to look believable. Not market data.
+RATES = {
+    "Whitefield": 9000, "Koramangala": 15000, "Indiranagar": 16500, "Electronic City": 6500,
+    "Andheri": 24000, "Powai": 26000, "Malad": 19000, "Thane": 14500,
+    "Gachibowli": 9500, "Madhapur": 10500, "Kondapur": 9000, "Kukatpally": 7500,
+    "Hinjewadi": 7500, "Wakad": 8000, "Kothrud": 12000, "Viman Nagar": 11500,
+    "Malviya Nagar": 7000, "Vaishali Nagar": 6500, "C-Scheme": 11000,
+    "Gomti Nagar": 7000, "Hazratganj": 9500, "Indira Nagar": 6000,
+    "RS Puram": 8500, "Saibaba Colony": 7500, "Peelamedu": 6000,
+    "Dharampeth": 8500, "Sadar": 7500, "Manish Nagar": 5000,
+}
+MONTHLY_RENT_SHARE = 0.0027  # a month's rent as a share of the sale price
+AREAS = {1: (450, 700), 2: (850, 1250), 3: (1300, 1900), 4: (2000, 2900)}
+
 PROPERTY_TYPES = ["apartment", "villa", "independent_house"]
 FURNISHING = ["unfurnished", "semi_furnished", "furnished"]
 
@@ -51,6 +67,69 @@ AMENITIES = [
 LIKES = ["Good Public Transport", "Good Schools are nearby", "Markets at a walkable distance", "Well-maintained Roads"]
 DISLIKES = ["No Metro Connectivity", "No Parks/Parks not maintained", "Traffic Jams"]
 SEED_TEXT = "Well-connected, close to markets and schools."
+SIMILAR_TEXT = "One of several demo homes in this locality."
+
+
+def price_for(prop, rng):
+    """(price per sqft, sale price or monthly rent) for a demo listing."""
+    rate = RATES[prop.locality] * rng.uniform(0.88, 1.12)
+    if prop.listing_type == models.ListingType.sale:
+        return round(rate), round(rate * prop.area_sqft, -4)
+    return None, round(rate * prop.area_sqft * MONTHLY_RENT_SHARE, -2)
+
+
+def add_similar_listings(db, sellers):
+    """Realistic prices, and enough listings in each locality for price guidance. Runs once."""
+    seller_ids = [s.user_id for s in sellers]
+    demo = db.query(models.Property).filter(
+        models.Property.owner_id.in_(seller_ids), models.Property.description.like(f"%{SEED_TEXT}")
+    )
+    if demo.filter(models.Property.description.like(f"%{SIMILAR_TEXT}%")).first():
+        return
+    rng = random.Random(23)
+
+    # The first version priced these at random. Leave alone any that already have a buyer or a deal.
+    repriced = 0
+    for prop in demo.filter(models.Property.status == models.PropertyStatus.available).order_by(models.Property.property_id):
+        if prop.locality not in RATES or not prop.area_sqft or prop.interests:
+            continue
+        rate, amount = price_for(prop, rng)
+        if prop.sale_detail:
+            old = prop.sale_detail.sale_price
+            prop.sale_detail.sale_price, prop.sale_detail.price_per_sqft = amount, rate
+            for plan in prop.floor_plans:
+                plan.price = round(plan.price * amount / old)
+        elif prop.rental_detail:
+            prop.rental_detail.monthly_rent, prop.rental_detail.security_deposit = amount, amount * 2
+        repriced += 1
+
+    added = 0
+    for city, localities in CITIES.items():
+        for locality in localities:
+            for listing_type in (models.ListingType.sale, models.ListingType.rent):
+                for bhk in (1, 2, 2, 3, 3):
+                    ptype = rng.choice(["apartment", "apartment", "independent_house", "villa"])
+                    prop = models.Property(
+                        owner_id=rng.choice(seller_ids), listing_type=listing_type, city=city, locality=locality,
+                        address=f"{rng.randint(1, 999)}, {locality}, {city}", bhk=bhk,
+                        area_sqft=rng.randint(*AREAS[bhk]), property_type=ptype,
+                        review_status=models.ReviewStatus.live,
+                        created_at=datetime.utcnow() - timedelta(days=rng.randint(1, 60)),
+                        description=f"{bhk} BHK {ptype.replace('_', ' ')} in {locality}, {city}. {SIMILAR_TEXT} {SEED_TEXT}",
+                    )
+                    rate, amount = price_for(prop, rng)
+                    if listing_type == models.ListingType.sale:
+                        prop.sale_detail = models.SaleDetail(
+                            sale_price=amount, price_per_sqft=rate, year_of_construction=rng.randint(2005, 2023)
+                        )
+                    else:
+                        prop.rental_detail = models.RentalDetail(
+                            monthly_rent=amount, security_deposit=amount * 2, furnishing_status=rng.choice(FURNISHING)
+                        )
+                    db.add(prop)
+                    added += 1
+    assign_unassigned_listings(db)
+    print(f"  gave {repriced} demo listings realistic prices and added {added} similar ones")
 
 
 def add_page_details(db, seller_ids):
@@ -141,6 +220,7 @@ def main():
     seller_ids = [s.user_id for s in sellers]
     if db.query(models.Property).filter(models.Property.owner_id.in_(seller_ids)).first():
         print("Demo properties already exist.")
+        add_similar_listings(db, sellers)
         add_page_details(db, seller_ids)
         add_reviews(db, buyers)
         db.commit()
@@ -197,6 +277,7 @@ def main():
                 created += 1
 
     db.flush()
+    add_similar_listings(db, sellers)
     add_page_details(db, seller_ids)
     add_reviews(db, buyers)
     db.commit()

@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { Search as SearchIcon } from "lucide-react";
 import * as api from "../api/client";
+import AskSearch from "../components/AskSearch";
 import PropertyCard from "../components/PropertyCard";
 
 const PAGE_SIZE = 12;
-const EMPTY = { listing_type: "any", property_type: "any", q: "", bhk: "any", price_min: "", price_max: "", sort: "newest" };
+const EMPTY = { listing_type: "any", property_type: "any", q: "", bhk: "any", price_min: "", price_max: "", sort: "newest", like: "" };
 
 const fromParams = (params) =>
   Object.fromEntries(Object.entries(EMPTY).map(([key, fallback]) => [key, params.get(key) ?? fallback]));
@@ -13,8 +14,10 @@ const fromParams = (params) =>
 export default function Browse() {
   // The URL holds the active search, so links from other pages and Back both work.
   const [searchParams, setSearchParams] = useSearchParams();
+  const asked = useLocation().state; // set when the search came from AskSearch
   const [filters, setFilters] = useState(() => fromParams(searchParams));
   const [results, setResults] = useState({ items: [], total: 0 });
+  const like = searchParams.get("like");
   const page = Math.max(1, Number.parseInt(searchParams.get("page"), 10) || 1);
   const pages = Math.max(1, Math.ceil(results.total / PAGE_SIZE));
   const [loading, setLoading] = useState(true);
@@ -28,7 +31,7 @@ export default function Browse() {
     setError("");
     const { bhk, ...rest } = current;
     api
-      .searchProperties({ ...rest, page, page_size: PAGE_SIZE, ...(bhk === "5+" ? { bhk_min: 5 } : { bhk }) })
+      .searchProperties({ ...rest, page, page_size: PAGE_SIZE, ...(bhk.endsWith("+") ? { bhk_min: Number.parseInt(bhk, 10) } : { bhk }) })
       .then(({ data }) => !stale && setResults(data))
       .catch((err) => !stale && setError(api.errorMessage(err, "Search failed — please try again.")))
       .finally(() => !stale && setLoading(false));
@@ -63,6 +66,14 @@ export default function Browse() {
     <div className="max-w-6xl mx-auto px-6 py-10">
       <h1 className="font-display text-2xl font-bold text-slate-800 mb-6">Browse Properties</h1>
 
+      <AskSearch className="mb-4" />
+      {asked?.asked && (
+        <p className="mb-4 text-sm text-slate-600">
+          Filters set from “{asked.asked}”. Change any of them below.
+          {asked.note && ` ${asked.note}`}
+        </p>
+      )}
+
       <form
         onSubmit={handleSubmit}
         className="bg-white border border-slate-200 rounded-2xl p-5 mb-8 grid sm:grid-cols-3 lg:grid-cols-6 gap-3"
@@ -84,7 +95,7 @@ export default function Browse() {
           label="BHK"
           value={filters.bhk}
           onChange={(v) => setFilters({ ...filters, bhk: v })}
-          options={[["any", "Any"], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["5+", "5+"]]}
+          options={[["any", "Any"], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["2+", "2+"], ["3+", "3+"], ["4+", "4+"], ["5+", "5+"]]}
         />
         <Input label="Min Price" type="number" disabled={priceDisabled} value={filters.price_min} onChange={(v) => setFilters({ ...filters, price_min: v })} />
         <Input label="Max Price" type="number" disabled={priceDisabled} value={filters.price_max} onChange={(v) => setFilters({ ...filters, price_max: v })} />
@@ -102,6 +113,20 @@ export default function Browse() {
 
       {!loading && !error && (
         <>
+          {like && (
+            <p className="mb-4 text-sm text-slate-600">
+              {results.matched
+                ? `Homes that best fit “${like}” come first, going by what each listing says. Check it with the agent.`
+                : `“${like}” has no filter, so it isn't part of these results.`}{" "}
+              <button
+                type="button"
+                onClick={() => search({ ...fromParams(searchParams), like: "", sort: searchParams.get("sort") === "match" ? "newest" : filters.sort })}
+                className="font-medium text-brand-700 hover:underline"
+              >
+                Remove
+              </button>
+            </p>
+          )}
           <div className="flex items-center justify-between gap-3 mb-4">
             <p className="text-sm text-slate-500">{results.total} result(s)</p>
             <label className="text-sm text-slate-500">
@@ -111,6 +136,7 @@ export default function Browse() {
                 onChange={(e) => search({ ...fromParams(searchParams), sort: e.target.value })}
                 className="ml-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500"
               >
+                {like && <option value="match">Best match</option>}
                 <option value="newest">Newest</option>
                 <option value="area">Largest area</option>
                 {searchParams.get("listing_type") && (

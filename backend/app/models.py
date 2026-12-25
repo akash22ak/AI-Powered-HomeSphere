@@ -2,7 +2,7 @@ import enum
 from datetime import datetime
 
 from sqlalchemy import (
-    Column, Integer, String, Float, Boolean, ForeignKey, Date, DateTime,
+    LargeBinary, Column, Integer, String, Float, Boolean, ForeignKey, Date, DateTime,
     Enum, JSON, Text, UniqueConstraint, false, true
 )
 from sqlalchemy.orm import relationship
@@ -144,6 +144,16 @@ class FloorPlan(Base):
     @property
     def url(self):
         return f"/uploads/{self.filename}" if self.filename else None
+
+
+class ListingVector(Base):
+    """What a listing means, as numbers. Made by matching.py; can be rebuilt at any time."""
+    __tablename__ = "listing_vectors"
+
+    property_id = Column(Integer, ForeignKey("properties.property_id", ondelete="CASCADE"), primary_key=True)
+    model = Column(String(100), nullable=False)
+    digest = Column(String(64), nullable=False)  # changes when the listing's text or the model does
+    vector = Column(LargeBinary, nullable=False)
 
 
 class LocalityReview(Base):

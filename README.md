@@ -1,14 +1,38 @@
-# HomeSphere — Phase 1 (Python Rebuild)
+# HomeSphere
 
 A rebuild of the original Java Swing HomeSphere project as a proper client-server
 web app: **FastAPI** backend + **PostgreSQL** + **React** frontend.
 
-Phase 1 = the core platform loop, with **no AI features yet** — those come in
-later phases (see `docs/` in the parent project notes). This phase focuses on
-getting search, listings, interest, and deal-closing working end-to-end,
-securely, on real seeded data.
+It covers search, listings, buyer requests and deal-closing end to end, plus a few
+optional AI features.
 
-## What's included in Phase 1
+## AI features (optional)
+They run on [Ollama](https://ollama.com) on your own computer: no key, no cost, and nothing
+is sent anywhere.
+```bash
+ollama pull qwen3:8b
+ollama pull qwen3-embedding:8b
+cd backend
+python -m app.matching      # reads the existing listings for search by meaning; safe to re-run
+python check_ai.py          # optional: tries both models on sample questions
+```
+With Docker: `docker compose exec api python -m app.matching`. On Linux, Ollama must also
+listen outside localhost (`OLLAMA_HOST=0.0.0.0`).
+
+- **Plain-language search:** "2 BHK for rent in Pune under 30k" becomes normal search
+  filters the visitor can change. Prices, places and bedrooms are checked against the text.
+- **Search by meaning:** wishes without a filter ("quiet, lots of greenery") put the
+  best-fitting listings first, going by what each listing says. New listings are read when
+  an admin approves them.
+- **Listing writer:** drafts a description from the facts on the form. The seller edits
+  it before posting, and an admin still approves the listing.
+- **Price guidance:** the range is calculated from similar listings on the site (the middle
+  half of their asking prices per sqft). The AI only words the explanation.
+
+Without Ollama, the search box and the writer are hidden and everything else works,
+including the price range. Models and address are set in `.env` (see `.env.example`).
+
+## What's included
 - Role-based auth (buyer / seller / agent / admin) with hashed passwords + JWT.
   Buyers and sellers sign up themselves; agents are added by an admin.
 - An admin approves each listing before it goes live. It then goes automatically
@@ -37,7 +61,7 @@ securely, on real seeded data.
   in localStorage, role-protected routes, and a production Docker build served
   via nginx with SPA fallback routing.
 - All queries parameterized via SQLAlchemy — no raw string-concatenated SQL.
-- Seed script populating ~56 realistic listings across 8 tier-1/tier-2 Indian
+- Seed script populating ~336 demo listings across 8 tier-1/tier-2 Indian
   cities (Bangalore, Mumbai, Hyderabad, Pune, Jaipur, Lucknow, Coimbatore, Nagpur).
 
 ## Project structure
@@ -51,6 +75,9 @@ homesphere/
 │   │   ├── models.py          # ORM models (users, properties, sale/rental details,
 │   │   │                        agent_assignments, interests, transactions)
 │   │   ├── schemas.py         # Pydantic request/response models
+│   │   ├── ai.py              # the only code that calls Ollama
+│   │   ├── search_words.py    # a search in words → checked filters
+│   │   ├── matching.py        # search by meaning
 │   │   ├── auth.py            # password hashing, JWT, role-based access
 │   │   └── routers/
 │   │       ├── auth_router.py
@@ -58,6 +85,7 @@ homesphere/
 │   │       ├── agent_router.py
 │   │       ├── buyer_router.py
 │   │       ├── locality_router.py
+│   │       ├── ai_router.py       # listing writer, search in words, price guidance
 │   │       ├── seller_router.py
 │   │       └── admin_router.py
 │   ├── alembic/               # database migrations
@@ -142,7 +170,7 @@ npm run dev
 
 ```bash
 cd backend
-pip install pytest httpx
+pip install pytest
 python -m pytest
 ```
 
@@ -159,10 +187,3 @@ instead, but only an empty one: every test wipes it.
 - Admin adds/removes agents (with reassignment) and views all transactions.
 - Seed script populates realistic multi-city data, verified queryable through
   the real search/filter/agent endpoints.
-
-## Next: Phase 2
-Grounded AI features on top of this same data — seller price suggestions from
-comparable listings, AI-assisted (human-approved) description writing, an
-NL-to-SQL admin assistant, and buyer-side shortlist comparison/summarization.
-None of these require new tables — they're built entirely on what Phase 1
-already stores.

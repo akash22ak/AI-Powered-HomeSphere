@@ -120,6 +120,14 @@ export const similarProperties = (id) => api.get(`/properties/${id}/similar`);
 export const createProperty = (payload) => api.post("/properties", payload);
 export const requestCall = (propertyId, payload) => api.post(`/properties/${propertyId}/interest`, payload);
 
+// ---------- AI help ----------
+let aiCheck; // asked once per visit
+export const aiEnabled = () =>
+  (aiCheck ??= api.get("/ai/status").then(({ data }) => data.enabled).catch(() => false));
+export const askSearch = (text) => api.post("/ai/search", { text });
+export const draftDescription = (facts) => api.post("/ai/description", facts);
+export const priceGuidance = (home) => api.post("/ai/price-guidance", home);
+
 // ---------- Localities ----------
 export const getLocality = (city, locality) => api.get("/localities", { params: { city, locality } });
 export const saveReview = (payload) => api.post("/localities/reviews", payload);

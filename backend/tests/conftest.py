@@ -7,6 +7,7 @@ from pathlib import Path
 _tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL") or f"sqlite:///{Path(_tmp.name).as_posix()}/test.db"
 os.environ["JWT_SECRET_KEY"] = "test-secret"
+os.environ["OLLAMA_URL"] = ""  # tests use a stand-in for Ollama
 os.environ["UPLOAD_DIR"] = str(Path(_tmp.name) / "uploads")
 
 import pytest
