@@ -34,7 +34,7 @@ api.interceptors.response.use(
 export const errorMessage = (err, fallback) => {
   const detail = err.response?.data?.detail;
   if (Array.isArray(detail)) {
-    return detail.map((d) => `${d.loc?.at(-1) ?? "input"}: ${d.msg}`).join(". ");
+    return detail.map((d) => `${d.loc?.at(-1) ?? "input"}: ${d.msg.replace("Value error, ", "")}`).join(". ");
   }
   return detail || fallback;
 };
@@ -110,6 +110,7 @@ export const postPropertyLink = (user) =>
 export const signup = (payload) => api.post("/auth/signup", payload);
 export const login = (payload) => api.post("/auth/login", payload);
 
+export const updateProfile = (payload) => api.put("/auth/me", payload);
 export const changePassword = (current_password, new_password) =>
   api.post("/auth/change-password", { current_password, new_password });
 export const forgotPassword = (email) => api.post("/auth/forgot-password", { email });

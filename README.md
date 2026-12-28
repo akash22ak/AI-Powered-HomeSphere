@@ -51,6 +51,8 @@ the price range. The backend window says at startup whether the AI is on, and if
 - Notifications in the site's bell and by email: new listings, approvals, call requests, visits,
   closed deals and reports. Without an email account in `.env` (see `.env.example`), emails
   are shown in the backend window instead.
+- A profile menu in the top bar: edit profile, change password and log out, plus adding and
+  removing agents for admins.
 - Forgot and change password. A reset link works once, for 30 minutes; a new password logs out
   every other device.
 - After 30 days a seller is asked whether a home is still available; a week later an

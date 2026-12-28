@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Home, LogOut, LayoutDashboard, Search } from "lucide-react";
+import { Home, LayoutDashboard, Search } from "lucide-react";
 import * as api from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import Bell from "./Bell";
+import ProfileMenu from "./ProfileMenu";
 
 const roleDashboard = {
   buyer: { to: "/dashboard/buyer", label: "My Dashboard" },
@@ -13,7 +14,7 @@ const roleDashboard = {
 };
 
 export default function Navbar() {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [cities, setCities] = useState([]);
@@ -21,11 +22,6 @@ export default function Navbar() {
   useEffect(() => {
     api.listCities().then(({ data }) => setCities(data)).catch(() => {});
   }, []);
-
-  const handleLogout = () => {
-    logout();
-    navigate("/");
-  };
 
   // On the home page the bar sits on top of the banner.
   const overlay = pathname === "/";
@@ -52,7 +48,7 @@ export default function Navbar() {
             aria-label="City"
             value=""
             onChange={(e) => navigate(`/browse?q=${encodeURIComponent(e.target.value)}`)}
-            className={`hidden md:block bg-transparent text-sm font-medium py-1 focus:outline-none ${overlay ? "text-white" : "text-slate-600"}`}
+            className={`hidden lg:block bg-transparent text-sm font-medium py-1 focus:outline-none ${overlay ? "text-white" : "text-slate-600"}`}
           >
             <option value="" disabled className="text-slate-700">All India</option>
             {cities.map((c) => <option key={c} value={c} className="text-slate-700">{c}</option>)}
@@ -60,9 +56,9 @@ export default function Navbar() {
         </div>
 
         <nav className="flex items-center gap-1 sm:gap-2">
-          <Link to="/browse" className={`${link} lg:hidden`} aria-label="Browse"><Search className="w-4 h-4" /></Link>
-          <Link to="/browse?listing_type=sale" className={`${link} hidden lg:flex`}>For Buyers</Link>
-          <Link to="/browse?listing_type=rent" className={`${link} hidden lg:flex`}>For Tenants</Link>
+          <Link to="/browse" className={`${link} ${user ? "xl:hidden" : "lg:hidden"}`} aria-label="Browse"><Search className="w-4 h-4" /></Link>
+          <Link to="/browse?listing_type=sale" className={`${link} hidden ${user ? "xl:flex" : "lg:flex"}`}>For Buyers</Link>
+          <Link to="/browse?listing_type=rent" className={`${link} hidden ${user ? "xl:flex" : "lg:flex"}`}>For Tenants</Link>
 
           {(!user || user.role === "seller") && (
             <Link
@@ -79,22 +75,13 @@ export default function Navbar() {
           {user ? (
             <>
               {roleDashboard[user.role] && (
-                <Link to={roleDashboard[user.role].to} className={link}>
+                <Link to={roleDashboard[user.role].to} aria-label={roleDashboard[user.role].label} className={link}>
                   <LayoutDashboard className="w-4 h-4" />
-                  <span className="hidden sm:inline">{roleDashboard[user.role].label}</span>
+                  <span className="hidden lg:inline">{roleDashboard[user.role].label}</span>
                 </Link>
               )}
               <Bell key={user.user_id} className={link} />
-              <Link to="/account" className={`hidden xl:inline text-sm hover:underline ${overlay ? "text-white" : "text-slate-500"}`}>
-                Hi, <span className="font-semibold">{user.name}</span>
-              </Link>
-              <button
-                onClick={handleLogout}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium text-white bg-slate-800 hover:bg-slate-900 transition"
-              >
-                <LogOut className="w-4 h-4" />
-                <span className="hidden sm:inline">Log out</span>
-              </button>
+              <ProfileMenu className={link} />
             </>
           ) : (
             <Link

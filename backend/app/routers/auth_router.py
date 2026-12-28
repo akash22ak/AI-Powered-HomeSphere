@@ -43,6 +43,18 @@ def login(payload: schemas.LoginRequest, db: Session = Depends(get_db)):
     return schemas.Token(access_token=auth.login_token(user), user=user)
 
 
+@router.put("/me", response_model=schemas.UserOut)
+def edit_profile(
+    payload: schemas.ProfileUpdate,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(auth.get_current_user),
+):
+    """The email stays, as it is what they log in with."""
+    user.name, user.phone = payload.name, payload.phone
+    db.commit()
+    return user
+
+
 @router.post("/change-password", response_model=schemas.Token)
 def change_password(
     payload: schemas.PasswordChange,

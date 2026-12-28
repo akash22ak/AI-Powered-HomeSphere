@@ -18,6 +18,24 @@ def OptionalText(max_length: int):
     return Annotated[Optional[Annotated[str, Field(max_length=max_length)]], BeforeValidator(_blank_to_none)]
 
 
+def _clean_name(value: str) -> str:
+    value = value.strip()
+    if not value:
+        raise ValueError("Enter your name")
+    return value
+
+
+def _clean_phone(value: str) -> str:
+    value = re.sub(r"[\s\-()]", "", value)
+    if not re.fullmatch(r"\+?[0-9]{10,15}", value):
+        raise ValueError("Enter a valid phone number with at least 10 digits")
+    return value
+
+
+Name = Annotated[str, Field(max_length=120), AfterValidator(_clean_name)]
+Phone = Annotated[str, AfterValidator(_clean_phone)]
+
+
 # ---------- Auth / Users ----------
 
 class UserCreate(BaseModel):
@@ -45,6 +63,11 @@ class UserOut(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+
+
+class ProfileUpdate(BaseModel):
+    name: Name
+    phone: Annotated[Optional[Phone], BeforeValidator(_blank_to_none)] = None
 
 
 class PasswordChange(BaseModel):
@@ -276,24 +299,8 @@ class NotificationList(BaseModel):
 # ---------- Interests ----------
 
 class CallRequest(BaseModel):
-    name: str = Field(max_length=120)
-    phone: str
-
-    @field_validator("name")
-    @classmethod
-    def clean_name(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("Enter your name")
-        return value
-
-    @field_validator("phone")
-    @classmethod
-    def clean_phone(cls, value: str) -> str:
-        value = re.sub(r"[\s\-()]", "", value)
-        if not re.fullmatch(r"\+?[0-9]{10,15}", value):
-            raise ValueError("Enter a valid phone number with at least 10 digits")
-        return value
+    name: Name
+    phone: Phone
 
 
 class PropertySummary(BaseModel):

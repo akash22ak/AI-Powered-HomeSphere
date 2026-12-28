@@ -114,6 +114,18 @@ def test_change_password(client, account):
     assert client.get("/buyer/interests", headers={"Authorization": f"Bearer {token}"}).status_code == 200
 
 
+def test_edit_profile(client, account):
+    buyer, other = account("buyer", "b"), account("buyer", "other")
+    edit = lambda **kw: buyer.put("/auth/me", json=kw)
+    saved = edit(name="  Asha Rao ", phone="+91 98765-43210", email="new@example.com", role="admin").json()
+    assert saved == {"user_id": buyer.id, "role": "buyer", "name": "Asha Rao", "email": buyer.email, "phone": "+919876543210"}
+    assert client.post("/auth/login", json={"email": buyer.email, "password": PASSWORD}).json()["user"] == saved
+    assert edit(name="Asha", phone=" ").json()["phone"] is None
+    assert edit(name=" ").status_code == edit(name="Asha", phone="123").status_code == 422
+    assert client.put("/auth/me", json={"name": "X"}).status_code == 401
+    assert client.post("/auth/login", json={"email": other.email, "password": PASSWORD}).json()["user"]["name"] == "other"
+
+
 def age(prop, **days):
     with SessionLocal() as db:
         for field, n in days.items():

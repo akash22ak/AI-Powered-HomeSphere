@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bell as BellIcon } from "lucide-react";
 import * as api from "../api/client";
+import useDropdown from "../useDropdown";
 
 const EVERY = 60_000;
 
 // News for whoever is logged in. Opening it marks what it shows as read.
 export default function Bell({ className }) {
   const [news, setNews] = useState({ unread: 0, items: [] });
-  const [open, setOpen] = useState(false);
-  const box = useRef(null);
+  const { open, setOpen, box } = useDropdown();
 
   const load = useCallback(
     () => api.notifications().then(({ data }) => { setNews(data); return data; }).catch(() => null), // tried again in a minute
@@ -21,17 +21,6 @@ export default function Bell({ className }) {
     const timer = setInterval(() => document.visibilityState === "visible" && load(), EVERY);
     return () => clearInterval(timer);
   }, [load]);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (e) => (e.key === "Escape" || (e.type === "mousedown" && !box.current?.contains(e.target))) && setOpen(false);
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", close);
-    };
-  }, [open]);
 
   const handleOpen = async () => {
     setOpen(!open);
@@ -73,9 +62,6 @@ export default function Bell({ className }) {
             ))}
             {news.items.length === 0 && <p className="px-4 py-6 text-sm text-center text-slate-500">Nothing new yet.</p>}
           </div>
-          <Link to="/account" onClick={() => setOpen(false)} className="block px-4 py-3 text-sm font-medium text-brand-700 border-t border-slate-200 hover:bg-slate-50">
-            My account and password
-          </Link>
         </div>
       )}
     </div>

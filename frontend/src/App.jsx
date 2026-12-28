@@ -6,13 +6,14 @@ import Navbar from "./components/Navbar";
 
 import Home from "./pages/Home";
 import Login from "./pages/Login";
-import { Account, ForgotPassword, ResetPassword } from "./pages/Password";
+import { ChangePassword, EditProfile, ForgotPassword, ResetPassword } from "./pages/Password";
 import Browse from "./pages/Browse";
 import PropertyDetail from "./pages/PropertyDetail";
 import SellerDashboard from "./pages/SellerDashboard";
 import AgentDashboard from "./pages/AgentDashboard";
 import BuyerDashboard from "./pages/BuyerDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
+import { AddAgent, RemoveAgent } from "./pages/Agents";
 
 export default function App() {
   return (
@@ -27,7 +28,10 @@ export default function App() {
               <Route path="/login" element={<Login />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />
-              <Route path="/account" element={<ProtectedRoute><Account /></ProtectedRoute>} />
+              <Route path="/account" element={<ProtectedRoute><EditProfile /></ProtectedRoute>} />
+              <Route path="/account/password" element={<ProtectedRoute><ChangePassword /></ProtectedRoute>} />
+              <Route path="/admin/agents/add" element={<ProtectedRoute role="admin"><AddAgent /></ProtectedRoute>} />
+              <Route path="/admin/agents/remove" element={<ProtectedRoute role="admin"><RemoveAgent /></ProtectedRoute>} />
               <Route path="/browse" element={<Browse />} />
               <Route path="/property/:id" element={<PropertyDetail />} />
 

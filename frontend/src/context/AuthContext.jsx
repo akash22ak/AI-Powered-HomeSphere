@@ -25,6 +25,12 @@ export function AuthProvider({ children }) {
   // The old login stops working with the old password, so the new one is kept instead.
   const doChangePassword = async (current, next) => keep((await api.changePassword(current, next)).data);
 
+  const doUpdateProfile = async (payload) => {
+    const { data } = await api.updateProfile(payload);
+    localStorage.setItem("hs_user", JSON.stringify(data));
+    setUser(data);
+  };
+
   const doSignup = async (payload) => {
     await api.signup(payload);
   };
@@ -36,7 +42,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login: doLogin, signup: doSignup, logout: doLogout, changePassword: doChangePassword }}>
+    <AuthContext.Provider value={{ user, loading, login: doLogin, signup: doSignup, logout: doLogout, changePassword: doChangePassword, updateProfile: doUpdateProfile }}>
       {children}
     </AuthContext.Provider>
   );
