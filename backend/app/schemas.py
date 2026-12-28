@@ -47,6 +47,20 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8)
+
+
+class ForgotPassword(BaseModel):
+    email: EmailStr
+
+
+class PasswordReset(BaseModel):
+    token: str
+    new_password: str = Field(min_length=8)
+
+
 class Token(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -167,6 +181,7 @@ class PropertyPage(BaseModel):
 
 class SellerPropertyOut(PropertyOut):
     review_note: Optional[str] = None
+    reminded_at: Optional[UTCDateTime] = None  # set while we wait for "still available"
     open_leads: int = 0
 
 
@@ -183,6 +198,56 @@ class ReviewDecision(BaseModel):
         if not self.approve and not (self.note or "").strip():
             raise ValueError("Tell the seller what to fix")
         return self
+
+
+# ---------- Reports ----------
+
+class ReportCreate(BaseModel):
+    reason: Literal["sold", "wrong_price", "wrong_details", "fake", "other"]
+    details: OptionalText(500) = None
+
+    @model_validator(mode="after")
+    def details_for_other(self):
+        if self.reason == "other" and not self.details:
+            raise ValueError("Tell us what is wrong")
+        return self
+
+
+class ReportOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    report_id: int
+    reason: str
+    details: Optional[str] = None
+    created_at: UTCDateTime
+    user: UserOut
+    property: AdminListingOut
+
+
+class ReportDecision(BaseModel):
+    take_down: bool
+    note: OptionalText(300) = None  # for the seller
+
+    @model_validator(mode="after")
+    def note_when_taking_down(self):
+        if self.take_down and not self.note:
+            raise ValueError("Tell the seller what to fix")
+        return self
+
+
+# ---------- Notifications ----------
+
+class NotificationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    notification_id: int
+    text: str
+    link: str
+    is_read: bool
+    created_at: UTCDateTime
+
+
+class NotificationList(BaseModel):
+    unread: int
+    items: List[NotificationOut]
 
 
 # ---------- Interests ----------

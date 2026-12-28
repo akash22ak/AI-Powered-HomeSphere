@@ -26,6 +26,12 @@ services:
       OLLAMA_URL: http://host.docker.internal:11434
       AI_CHAT_MODEL: ${AI_CHAT_MODEL:-qwen3:8b}
       AI_EMBED_MODEL: ${AI_EMBED_MODEL:-qwen3-embedding:8b}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      SITE_URL: ${SITE_URL:-http://localhost:5173}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

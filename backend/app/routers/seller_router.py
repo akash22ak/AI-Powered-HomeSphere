@@ -1,17 +1,20 @@
 import io
 import os
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
 from PIL import Image, ImageOps
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth
 from ..database import get_db
-from .agent_router import OPEN_LEAD, OPEN_LISTING, reject_lead
+from ..notify import notify, notify_admins, title
+from .agent_router import OPEN_LEAD, OPEN_LISTING, assign_unassigned_listings, reject_lead
 
 router = APIRouter(prefix="/seller/properties", tags=["seller"])
 
@@ -38,11 +41,17 @@ def _my_listing(property_id: int, db: Session, seller: models.User) -> models.Pr
     return prop
 
 
-def _send_for_review(prop: models.Property) -> None:
+def _send_for_review(prop: models.Property, db: Session, tasks: BackgroundTasks) -> None:
+    if prop.review_status != Review.pending:
+        notify_admins(db, tasks, f"Listing to approve again: {title(prop)}.")
+    prop.review_status = Review.pending
+    prop.review_note = None
+
+
+def _changed(prop: models.Property, db: Session, tasks: BackgroundTasks) -> None:
     """Changed listings go back to an admin. Withdrawn ones wait until they are relisted."""
     if prop.review_status != Review.withdrawn:
-        prop.review_status = Review.pending
-        prop.review_note = None
+        _send_for_review(prop, db, tasks)
 
 
 def _saved(prop: models.Property, db: Session) -> schemas.SellerPropertyOut:
@@ -82,6 +91,7 @@ def my_listings(db: Session = Depends(get_db), current_user: models.User = Depen
 def edit_listing(
     property_id: int,
     payload: schemas.PropertyCreate,
+    tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(seller_only),
 ):
@@ -106,37 +116,56 @@ def edit_listing(
 
     price_fields = {"sale_price", "price_per_sqft", "monthly_rent", "security_deposit"}
     if prop.review_status == Review.rejected or changed - price_fields:
-        _send_for_review(prop)
+        _changed(prop, db, tasks)
+    elif prop.review_status == Review.expired:
+        prop.review_status = Review.live
+    prop.confirmed_at, prop.reminded_at = datetime.utcnow(), None  # someone who edits it still has it
+    return _saved(prop, db)
+
+
+@router.post("/{property_id}/confirm", response_model=schemas.SellerPropertyOut)
+def confirm_available(property_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(seller_only)):
+    """"Still available". Puts a hidden listing back without a new approval, as nothing in it changed."""
+    prop = _my_listing(property_id, db, current_user)
+    if prop.review_status not in (Review.live, Review.expired):
+        raise HTTPException(status_code=400, detail="This listing isn't live")
+    prop.review_status = Review.live
+    prop.confirmed_at, prop.reminded_at = datetime.utcnow(), None
+    assign_unassigned_listings(db)
     return _saved(prop, db)
 
 
 @router.post("/{property_id}/withdraw", response_model=schemas.SellerPropertyOut)
 def withdraw_listing(
-    property_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(seller_only)
+    property_id: int, tasks: BackgroundTasks, db: Session = Depends(get_db), current_user: models.User = Depends(seller_only)
 ):
     """Takes the listing down and turns away the buyers still waiting on it."""
     prop = _my_listing(property_id, db, current_user)
     prop.review_status = Review.withdrawn
     prop.review_note = None
-    for lead in prop.interests:
-        if lead.status in OPEN_LEAD:
-            reject_lead(lead, "Listing taken down by the seller")
+    waiting = [lead for lead in prop.interests if lead.status in OPEN_LEAD]
+    for lead in waiting:
+        reject_lead(lead, "Listing taken down by the seller")
+    notify(db, tasks, [lead.buyer_id for lead in waiting], f"The {title(prop)} you asked about is no longer available.",
+           f"/browse?q={quote(prop.city)}")
     return _saved(prop, db)
 
 
 @router.post("/{property_id}/relist", response_model=schemas.SellerPropertyOut)
-def relist_listing(property_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(seller_only)):
+def relist_listing(
+    property_id: int, tasks: BackgroundTasks, db: Session = Depends(get_db), current_user: models.User = Depends(seller_only)
+):
     prop = _my_listing(property_id, db, current_user)
     if prop.review_status not in (Review.withdrawn, Review.rejected):
         raise HTTPException(status_code=400, detail="This listing is already live or waiting for approval")
-    prop.review_status = Review.pending
-    prop.review_note = None
+    _send_for_review(prop, db, tasks)
     return _saved(prop, db)
 
 
 @router.post("/{property_id}/photos", response_model=schemas.SellerPropertyOut, status_code=status.HTTP_201_CREATED)
 def add_photos(
     property_id: int,
+    tasks: BackgroundTasks,
     files: List[UploadFile] = File(...),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(seller_only),
@@ -148,7 +177,7 @@ def add_photos(
     images = [_clean_photo(f) for f in files]  # check them all before saving any
     for data in images:
         prop.photos.append(models.PropertyPhoto(filename=_store(data)))
-    _send_for_review(prop)
+    _changed(prop, db, tasks)
     return _saved(prop, db)
 
 
@@ -197,6 +226,7 @@ def delete_photo(
 @router.post("/{property_id}/floor-plans", response_model=schemas.SellerPropertyOut, status_code=status.HTTP_201_CREATED)
 def add_floor_plan(
     property_id: int,
+    tasks: BackgroundTasks,
     bedrooms: int = Form(ge=1, le=20),
     area_sqft: float = Form(gt=0),
     price: float = Form(gt=0),
@@ -211,7 +241,7 @@ def add_floor_plan(
     prop.floor_plans.append(
         models.FloorPlan(bedrooms=bedrooms, area_sqft=area_sqft, price=price, filename=filename)
     )
-    _send_for_review(prop)
+    _changed(prop, db, tasks)
     return _saved(prop, db)
 
 

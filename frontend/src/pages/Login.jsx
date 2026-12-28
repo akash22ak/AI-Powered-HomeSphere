@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { errorMessage } from "../api/client";
 
@@ -109,6 +109,7 @@ export default function Login() {
               />
               {loginError && <p className="text-sm text-rose-600">{loginError}</p>}
               <SubmitButton loading={loginLoading}>Login</SubmitButton>
+              <Link to="/forgot-password" className="block text-center text-sm text-brand-700 hover:underline">Forgot your password?</Link>
             </form>
           ) : (
             <form onSubmit={handleSignup} className="space-y-4">

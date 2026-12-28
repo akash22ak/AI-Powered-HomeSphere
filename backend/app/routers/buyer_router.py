@@ -1,11 +1,12 @@
 from datetime import datetime, timedelta, timezone
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth
 from ..database import get_db
+from ..notify import notify, title
 from .agent_router import OPEN_LEAD
 
 router = APIRouter(prefix="/buyer", tags=["buyer"])
@@ -43,6 +44,7 @@ def my_interests(
 def request_visit(
     interest_id: int,
     payload: schemas.VisitRequest,
+    tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.buyer)),
 ):
@@ -63,6 +65,8 @@ def request_visit(
 
     lead.visit_at = payload.visit_at.astimezone(timezone.utc).replace(tzinfo=None)
     lead.visit_status = models.VisitStatus.requested
+    notify(db, tasks, [lead.agent_id], f"{lead.contact_name or current_user.name} asks to visit the {title(lead.property)}. "
+           "Please confirm the time.", "/dashboard/agent")
     db.commit()
     return lead
 

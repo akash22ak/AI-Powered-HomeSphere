@@ -20,7 +20,8 @@ With Docker: `docker compose exec api python -m app.matching`. On Linux, Ollama 
 listen outside localhost (`OLLAMA_HOST=0.0.0.0`).
 
 - **Plain-language search:** the search box takes a place or a sentence. Rules read the usual
-  ones ("2 BHK in Pune under 50k") at once, without AI. The AI is asked only about other words.
+  ones ("2 BHK in Pune under 50k") at once, without AI. The chat model is asked only when the rules
+  understand nothing.
 - **Search by meaning:** wishes without a filter ("quiet, lots of greenery") put the
   best-fitting listings first, going by what each listing says. New listings are read when
   an admin approves them.
@@ -47,6 +48,15 @@ the price range. The backend window says at startup whether the AI is on, and if
 - When a buyer doesn't go ahead, the agent records why; agents and admins keep the
   buyer's details and the reason. The buyer isn't shown it.
 - Buyers can shortlist properties and request site visits, which the agent confirms.
+- Notifications in the site's bell and by email: new listings, approvals, call requests, visits,
+  closed deals and reports. Without an email account in `.env` (see `.env.example`), emails
+  are shown in the backend window instead.
+- Forgot and change password. A reset link works once, for 30 minutes; a new password logs out
+  every other device.
+- After 30 days a seller is asked whether a home is still available; a week later an
+  unanswered listing is hidden until they confirm. The backend checks this every hour.
+- Anyone logged in can report a listing; an admin dismisses the report or takes the listing down.
+- EMI, stamp duty and move-in costs on each property page, and sharing on WhatsApp.
 - Separate `sale_details` / `rental_details` tables (rent and sale are modeled
   as genuinely different flows, not one flag on a shared price column).
 - Structured property search/filter (city, locality, BHK, listing type, price range),
@@ -78,6 +88,9 @@ homesphere/
 │   │   ├── ai.py              # the only code that calls Ollama
 │   │   ├── search_words.py    # a search in words → checked filters
 │   │   ├── matching.py        # search by meaning
+│   │   ├── notify.py          # the bell and its emails
+│   │   ├── mailer.py          # sends email
+│   │   ├── freshness.py       # asks sellers whether old listings are still available
 │   │   ├── auth.py            # password hashing, JWT, role-based access
 │   │   └── routers/
 │   │       ├── auth_router.py

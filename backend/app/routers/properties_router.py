@@ -1,11 +1,12 @@
 from typing import Literal, Optional, List
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from .. import ai, matching, models, schemas, auth
 from ..database import get_db
+from ..notify import notify, notify_admins, title
 
 router = APIRouter(prefix="/properties", tags=["properties"])
 
@@ -13,6 +14,7 @@ router = APIRouter(prefix="/properties", tags=["properties"])
 @router.post("", response_model=schemas.PropertyOut, status_code=status.HTTP_201_CREATED)
 def create_property(
     payload: schemas.PropertyCreate,
+    tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.seller)),
 ):
@@ -29,6 +31,7 @@ def create_property(
     else:
         db.add(models.RentalDetail(property_id=prop.property_id, **payload.rental_detail.model_dump()))
 
+    notify_admins(db, tasks, f"New listing to approve: {title(prop)}.")
     db.commit()
     db.refresh(prop)
     return prop
@@ -201,6 +204,7 @@ def _can_view(prop: models.Property, viewer: Optional[models.User]) -> bool:
 def request_call(
     property_id: int,
     payload: schemas.CallRequest,
+    tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.buyer)),
 ):
@@ -238,6 +242,32 @@ def request_call(
         contact_phone=payload.phone,
     )
     db.add(interest)
+    news = f"{payload.name} asked for a call about the {title(prop)}."
+    if assignment:
+        notify(db, tasks, [assignment.agent_id], news, "/dashboard/agent")
+    else:
+        notify_admins(db, tasks, f"{news} There is no agent to call them: please add one.")
     db.commit()
     db.refresh(interest)
     return interest
+
+
+@router.post("/{property_id}/report", status_code=status.HTTP_204_NO_CONTENT)
+def report_listing(
+    property_id: int,
+    payload: schemas.ReportCreate,
+    tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+):
+    prop = db.get(models.Property, property_id)
+    if not prop or prop.review_status != models.ReviewStatus.live:
+        raise HTTPException(status_code=404, detail="Property not found")
+    if prop.owner_id == current_user.user_id:
+        raise HTTPException(status_code=400, detail="This is your own listing. You can edit it from your dashboard.")
+    R = models.ListingReport
+    if db.query(R).filter(R.property_id == property_id, R.user_id == current_user.user_id, R.resolved_at.is_(None)).first():
+        raise HTTPException(status_code=400, detail="You have already reported this listing. We are looking into it.")
+    db.add(R(property_id=property_id, user_id=current_user.user_id, reason=payload.reason, details=payload.details))
+    notify_admins(db, tasks, f"Someone reported the {title(prop)}.")
+    db.commit()

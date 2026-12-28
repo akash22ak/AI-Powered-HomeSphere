@@ -13,11 +13,14 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+// The login form shows its own error, and the bell asks by itself: that must not interrupt a half-filled form.
+const QUIET = ["/auth/login", "/notifications"];
+
 // An expired or revoked login sends the user back to the login page.
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401 && localStorage.getItem("hs_token") && error.config?.url !== "/auth/login") {
+    if (error.response?.status === 401 && localStorage.getItem("hs_token") && !QUIET.includes(error.config?.url)) {
       localStorage.removeItem("hs_token");
       localStorage.removeItem("hs_user");
       const here = window.location.pathname + window.location.search;
@@ -107,6 +110,15 @@ export const postPropertyLink = (user) =>
 export const signup = (payload) => api.post("/auth/signup", payload);
 export const login = (payload) => api.post("/auth/login", payload);
 
+export const changePassword = (current_password, new_password) =>
+  api.post("/auth/change-password", { current_password, new_password });
+export const forgotPassword = (email) => api.post("/auth/forgot-password", { email });
+export const resetPassword = (token, new_password) => api.post("/auth/reset-password", { token, new_password });
+
+// ---------- Notifications ----------
+export const notifications = () => api.get("/notifications");
+export const markNotificationsRead = (upTo) => api.post("/notifications/read", null, { params: { up_to: upTo } });
+
 // ---------- Properties ----------
 export const searchProperties = (params) => {
   const cleaned = Object.fromEntries(
@@ -118,6 +130,7 @@ export const listCities = () => api.get("/properties/cities");
 export const getProperty = (id) => api.get(`/properties/${id}`);
 export const similarProperties = (id) => api.get(`/properties/${id}/similar`);
 export const createProperty = (payload) => api.post("/properties", payload);
+export const reportListing = (id, payload) => api.post(`/properties/${id}/report`, payload);
 export const requestCall = (propertyId, payload) => api.post(`/properties/${propertyId}/interest`, payload);
 
 // ---------- AI help ----------
@@ -145,6 +158,7 @@ export const deleteFloorPlan = (id, planId) => api.delete(`/seller/properties/${
 export const sellerListings = () => api.get("/seller/properties");
 export const updateListing = (id, payload) => api.put(`/seller/properties/${id}`, payload);
 export const withdrawListing = (id) => api.post(`/seller/properties/${id}/withdraw`);
+export const confirmListing = (id) => api.post(`/seller/properties/${id}/confirm`);
 export const relistListing = (id) => api.post(`/seller/properties/${id}/relist`);
 export const uploadPhotos = (id, files) => {
   const body = new FormData();
@@ -175,6 +189,8 @@ export const finalizeTransaction = (payload) => api.post("/agent/transactions", 
 export const adminRejected = () => api.get("/admin/interests/rejected");
 export const adminPendingListings = () => api.get("/admin/listings");
 export const adminReviewListing = (id, approve, note) => api.post(`/admin/listings/${id}/review`, { approve, note });
+export const adminReports = () => api.get("/admin/reports");
+export const adminResolveReport = (id, takeDown, note) => api.post(`/admin/reports/${id}/resolve`, { take_down: takeDown, note });
 export const adminListAgents = () => api.get("/admin/agents");
 export const adminAddAgent = (payload) => api.post("/admin/agents", payload);
 export const adminDeleteAgent = (agentId, reassignToAgentId) =>

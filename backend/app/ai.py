@@ -64,12 +64,13 @@ def can_match() -> bool:
 
 
 def get_ready() -> None:
-    """At startup: says in the backend window whether the AI is on, and loads the model so nobody waits for it."""
+    """At startup: says in the backend window whether the AI is on, and loads the model visitors wait for."""
     say = logging.getLogger("uvicorn.error").info
     if enabled():
         say("AI is on: %s%s", CHAT_MODEL, "" if can_match() else f" (search by meaning is off: {EMBED_MODEL} is missing)")
         try:
-            _post("/api/chat", {"model": CHAT_MODEL, "messages": [], "options": {"num_ctx": 8192}})
+            if can_match():
+                embed(["ready"])
         except AIUnavailable:
             pass  # already logged
     elif not OLLAMA_URL:

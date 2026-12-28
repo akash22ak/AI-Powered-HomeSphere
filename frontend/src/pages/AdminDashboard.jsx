@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { UserPlus, Trash2 } from "lucide-react";
 import * as api from "../api/client";
+import { reasonText } from "../reasons";
 
 export default function AdminDashboard() {
   const [agents, setAgents] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [listings, setListings] = useState([]);
   const [rejected, setRejected] = useState([]);
+  const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const [addForm, setAddForm] = useState({ name: "", email: "", phone: "", password: "" });
@@ -18,13 +20,14 @@ export default function AdminDashboard() {
   const [removeStatus, setRemoveStatus] = useState({ loading: false, error: "" });
 
   const load = async () => {
-    const [a, t, l, r] = await Promise.all([
-      api.adminListAgents(), api.adminAllTransactions(), api.adminPendingListings(), api.adminRejected(),
+    const [a, t, l, r, reported] = await Promise.all([
+      api.adminListAgents(), api.adminAllTransactions(), api.adminPendingListings(), api.adminRejected(), api.adminReports(),
     ]);
     setAgents(a.data);
     setTransactions(t.data);
     setListings(l.data);
     setRejected(r.data);
+    setReports(reported.data);
     setLoading(false);
   };
 
@@ -71,6 +74,14 @@ export default function AdminDashboard() {
         <div className="space-y-4">
           {listings.map((p) => <ReviewCard key={p.property_id} property={p} onDone={load} />)}
           {listings.length === 0 && <p className="text-slate-400 text-sm">Nothing is waiting for approval.</p>}
+        </div>
+      </section>
+
+      <section className="mb-10">
+        <h2 className="font-display font-bold text-slate-800 mb-3">Reported Listings ({reports.length})</h2>
+        <div className="space-y-4">
+          {reports.map((r) => <ReportCard key={r.report_id} report={r} onDone={load} />)}
+          {reports.length === 0 && <p className="text-slate-400 text-sm">Nobody has reported a listing.</p>}
         </div>
       </section>
 
@@ -257,6 +268,50 @@ function ReviewCard({ property, onDone }) {
           <button type="submit" disabled={state.loading} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 disabled:opacity-60 transition">
             Send back
           </button>
+          <button type="button" onClick={() => setNote(null)} className="px-3 py-2 text-slate-500 hover:text-slate-700">Cancel</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function ReportCard({ report, onDone }) {
+  const [note, setNote] = useState(null); // null until "Take down" is clicked
+  const [state, setState] = useState({ loading: false, error: "" });
+  const { property, user } = report;
+
+  const decide = async (takeDown) => {
+    setState({ loading: true, error: "" });
+    try {
+      await api.adminResolveReport(report.report_id, takeDown, takeDown ? note : null);
+      await onDone();
+    } catch (err) {
+      setState({ loading: false, error: api.errorMessage(err, "Could not save your decision.") });
+    }
+  };
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl p-4 text-sm">
+      <p className="font-semibold text-slate-800">{reasonText(report.reason)}</p>
+      {report.details && <p className="mt-1 text-slate-600 whitespace-pre-line">{report.details}</p>}
+      <p className="mt-2 text-slate-600">
+        <Link to={`/property/${property.property_id}`} className="font-medium text-brand-700 hover:underline">{api.propertyTitle(property)}</Link>
+        {" "}· {api.priceText(property)} · by {[property.owner.name, property.owner.phone, property.owner.email].filter(Boolean).join(", ")}
+      </p>
+      <p className="mt-1 text-xs text-slate-500">Reported by {user.name} ({user.email}) on {api.formatDate(report.created_at)}</p>
+      {state.error && <p role="alert" className="mt-3 text-rose-600">{state.error}</p>}
+      {note === null ? (
+        <div className="flex gap-3 mt-4">
+          <button onClick={() => decide(false)} disabled={state.loading} className="px-4 py-2 rounded-lg border border-slate-300 font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-60 transition">Listing is fine</button>
+          <button onClick={() => setNote("")} disabled={state.loading} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 disabled:opacity-60 transition">Take down</button>
+        </div>
+      ) : (
+        <form onSubmit={(e) => { e.preventDefault(); decide(true); }} className="mt-4 flex flex-wrap gap-3 items-end">
+          <label className="flex-1 min-w-60 text-slate-600">
+            What should the seller fix?
+            <input required maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500" />
+          </label>
+          <button type="submit" disabled={state.loading} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 disabled:opacity-60 transition">Take down</button>
           <button type="button" onClick={() => setNote(null)} className="px-3 py-2 text-slate-500 hover:text-slate-700">Cancel</button>
         </form>
       )}

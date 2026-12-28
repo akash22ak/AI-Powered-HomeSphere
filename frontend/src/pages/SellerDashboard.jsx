@@ -60,6 +60,10 @@ const toPayload = (form, original) => {
   return payload;
 };
 
+const isOpen = (p) => p.status === "available" || p.status === "held";
+// The seller has to say whether it is still available.
+const isAsked = (p) => isOpen(p) && (p.review_status === "expired" || (p.review_status === "live" && p.reminded_at != null));
+
 export default function SellerDashboard() {
   const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -135,8 +139,8 @@ export default function SellerDashboard() {
       )}
 
       <div className="space-y-4">
-        {listings.map((p) => {
-          const open = p.status === "available" || p.status === "held";
+        {listings.toSorted((a, b) => isAsked(b) - isAsked(a)).map((p) => {
+          const open = isOpen(p);
           const canRelist = p.review_status === "withdrawn" || p.review_status === "rejected";
           return (
             <div key={p.property_id} className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap sm:flex-nowrap gap-4">
@@ -150,6 +154,16 @@ export default function SellerDashboard() {
                 </p>
                 <div className="mt-2"><Badge status={open ? p.review_status : p.status} /></div>
                 {p.review_note && <p className="mt-2 text-sm text-rose-700 bg-rose-50 rounded-lg px-3 py-2">Admin's note: {p.review_note}</p>}
+                {isAsked(p) && (
+                  <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-amber-900 bg-amber-50 rounded-lg px-3 py-2">
+                    <span className="flex-1 min-w-48">
+                      {p.review_status === "expired" ? "Hidden from buyers, as you didn't confirm it's still available." : `Is this still available? Confirm by ${api.formatDate(new Date(p.reminded_at).getTime() + 7 * 864e5)}, or it will be hidden.`}
+                    </span>
+                    <button onClick={() => run(() => api.confirmListing(p.property_id), "Thanks. Your listing stays on the site for another 30 days.")} className="px-3 py-1.5 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700 transition">
+                      Still available
+                    </button>
+                  </div>
+                )}
               </div>
               {open && (
                 <div className="flex sm:flex-col gap-2 shrink-0">

@@ -34,6 +34,7 @@ class ReviewStatus(str, enum.Enum):
     live = "live"            # approved and public
     rejected = "rejected"    # sent back to the seller with a note
     withdrawn = "withdrawn"  # taken down by the seller
+    expired = "expired"      # hidden until the seller confirms it is still available
 
 
 class VisitStatus(str, enum.Enum):
@@ -98,6 +99,8 @@ class Property(Base):
         nullable=False, default=ReviewStatus.pending, server_default="pending", index=True,
     )
     review_note = Column(String(300))  # why an admin sent it back
+    confirmed_at = Column(DateTime, default=datetime.utcnow)  # when the seller last said it is available
+    reminded_at = Column(DateTime)  # when they were asked again; empty once they answer
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -154,6 +157,33 @@ class ListingVector(Base):
     model = Column(String(100), nullable=False)
     digest = Column(String(64), nullable=False)  # changes when the listing's text or the model does
     vector = Column(LargeBinary, nullable=False)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    notification_id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False, index=True)
+    text = Column(String(400), nullable=False)
+    link = Column(String(200), nullable=False)  # a page of the site
+    is_read = Column(Boolean, nullable=False, default=False, server_default=false())
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ListingReport(Base):
+    """Someone says a listing is wrong. Open until an admin resolves it."""
+    __tablename__ = "listing_reports"
+
+    report_id = Column(Integer, primary_key=True)
+    property_id = Column(Integer, ForeignKey("properties.property_id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.user_id"), nullable=False)
+    reason = Column(String(20), nullable=False)
+    details = Column(String(500))
+    created_at = Column(DateTime, default=datetime.utcnow)
+    resolved_at = Column(DateTime)
+
+    property = relationship("Property")
+    user = relationship("User")
 
 
 class LocalityReview(Base):

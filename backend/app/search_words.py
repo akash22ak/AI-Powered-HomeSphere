@@ -1,4 +1,4 @@
-"""Turns a search in everyday words into filters: rules read the usual ones, and the AI helps with the rest."""
+"""Turns a search in everyday words into filters: rules read the usual ones, and the AI helps when they can't."""
 import json
 import re
 from difflib import SequenceMatcher
@@ -56,11 +56,12 @@ want with within zyada bhk""".split())
 def understand(text, places, selected=None, may_ask=lambda: True) -> schemas.SearchFilters:
     """
     `places` is {city: [localities]} with listings, `selected` the Buy or Rent already chosen on the page.
-    Rules read what they can, at once. The AI is asked only when they leave words unread, and isn't required.
+    Rules read what they can, at once. Words they don't know become wishes, for search by meaning.
+    The chat model is slow, so it is asked only when the rules understand nothing.
     """
     known = {city: [name for name in names if name] for city, names in places.items()}
     plain, unread = _read_plainly(text, known, selected)
-    if not unread or not ai.enabled() or not may_ask():
+    if not unread or plain.wishes or not ai.enabled() or not may_ask():
         return plain
     try:
         return read_with_ai(text, known, selected, timeout=30)

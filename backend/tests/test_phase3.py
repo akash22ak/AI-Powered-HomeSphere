@@ -119,10 +119,12 @@ def test_search_endpoint(client, account, ollama):
     assert client.get("/ai/status").json() == {"enabled": True}
     assert ask("2 bhk in pune under 50k").json()["price_max"] == 50000
     assert not ollama.sent  # ordinary searches don't wait for the model
-    assert ask("quiet 2 bhk in pune").json()["wishes"] == ["quiet"]  # the model gave nothing usable
+    assert ask("quiet 2 bhk in pune").json()["wishes"] == ["quiet"]
+    assert not ollama.sent  # nor do words the rules can pass on as wishes
+    assert ask("somewhere quiet").json()["wishes"] == []  # the model gave nothing usable
     ollama.answers["SearchReading"] = {"city": "Pune", "bhk": 2, "wishes": ["quiet"]}
-    found = ask("quiet 2 bhk in pune").json()
-    assert (found["city"], found["bhk"], found["wishes"], found["listing_type"]) == ("Pune", 2, ["quiet"], None)
+    found = ask("somewhere quiet").json()
+    assert (found["city"], found["bhk"], found["wishes"], found["listing_type"]) == (None, None, ["quiet"], None)
     sent = ollama.sent[-1]
     assert 'PLACES: {"Pune": ["Wakad"]}' in sent["messages"][1]["content"]
     assert sent["think"] is False and "price_max" in sent["format"]["required"]
@@ -217,6 +219,6 @@ def test_best_match_order(client, account, ollama):
 def test_hourly_limit_is_per_person(client, account, ollama, monkeypatch):
     monkeypatch.setattr(ai, "HOURLY_LIMIT", 2)
     ollama.answers["SearchReading"] = {"wishes": ["calm"]}
-    wishes = [client.post("/ai/search", json={"text": "quiet flat"}).json()["wishes"] for _ in range(3)]
-    assert wishes == [["calm"], ["calm"], ["quiet"]]  # over the limit, search goes on without the model
-    assert account("buyer", "b").post("/ai/search", json={"text": "quiet flat"}).json()["wishes"] == ["calm"]
+    wishes = [client.post("/ai/search", json={"text": "somewhere quiet"}).json()["wishes"] for _ in range(3)]
+    assert wishes == [["calm"], ["calm"], []]  # over the limit, search goes on without the model
+    assert account("buyer", "b").post("/ai/search", json={"text": "somewhere quiet"}).json()["wishes"] == ["calm"]

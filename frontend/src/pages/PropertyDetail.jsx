@@ -6,8 +6,10 @@ import { BASIC, LIFESTYLE } from "../amenities";
 import { useAuth } from "../context/AuthContext";
 import { useShortlist } from "../context/ShortlistContext";
 import Badge from "../components/Badge";
+import Costs from "../components/Costs";
 import Locality from "../components/Locality";
 import PropertyCard from "../components/PropertyCard";
+import ShareReport from "../components/ShareReport";
 
 const SECTION = "scroll-mt-36 py-10 border-b border-slate-200";
 const sqm = (sqft) => (sqft * 0.092903).toFixed(2);
@@ -39,10 +41,12 @@ function PropertyPage({ id }) {
   if (!property) return <div className="max-w-6xl mx-auto px-6 py-16 text-slate-500">This property isn't available.</div>;
 
   const { photos } = property;
+  const hasPrice = property.listing_type === "sale" ? property.sale_detail : property.rental_detail;
   const sections = [
     photos.length > 0 && ["photos", "Photos"],
     ["floor-plan", "Floor Plan"],
     ["details", "Project Details"],
+    hasPrice && ["costs", property.listing_type === "sale" ? "EMI & Costs" : "Costs"],
     ["reviews", "Society Reviews"],
     ["explore", "Explore Locality"],
     ["similar", "Recommendations"],
@@ -57,10 +61,11 @@ function PropertyPage({ id }) {
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         {property.review_status !== "live" && (
           <p className="mt-4 text-sm text-amber-800 bg-amber-50 rounded-lg px-4 py-3">
-            Not public: this listing is {property.review_status === "pending" ? "waiting for approval" : property.review_status}.
+            Not public: this listing is {{ pending: "waiting for approval", expired: "hidden until the seller confirms it is still available" }[property.review_status] || property.review_status}.
           </p>
         )}
         <Summary property={property} />
+        {property.review_status === "live" && <ShareReport property={property} />}
       </div>
 
       <Tabs sections={sections} />
@@ -69,6 +74,7 @@ function PropertyPage({ id }) {
         {photos.length > 0 && <section id="photos" className={SECTION}><Gallery photos={photos} /></section>}
         <section id="floor-plan" className={SECTION}><FloorPlans property={property} /></section>
         <section id="details" className={SECTION}><Details property={property} /></section>
+        {hasPrice && <section id="costs" className={SECTION}><Costs property={property} /></section>}
         {property.locality ? (
           <Locality city={property.city} locality={property.locality} reviewsId="reviews" exploreId="explore" sectionClass={SECTION} />
         ) : (
@@ -365,7 +371,7 @@ function Tabs({ sections }) {
 
   return (
     <div className="sticky top-16 z-20 bg-white border-b border-slate-200 shadow-sm">
-      <nav aria-label="Sections" className="max-w-6xl mx-auto px-4 sm:px-6 flex gap-2 sm:gap-6 overflow-x-auto">
+      <nav aria-label="Sections" className="max-w-6xl mx-auto px-4 sm:px-6 flex gap-1 overflow-x-auto">
         {sections.map(([id, label]) => (
           <a
             key={id}

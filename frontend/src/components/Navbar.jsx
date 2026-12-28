@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Home, LogOut, LayoutDashboard, Search } from "lucide-react";
 import * as api from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import Bell from "./Bell";
 
 const roleDashboard = {
   buyer: { to: "/dashboard/buyer", label: "My Dashboard" },
@@ -83,9 +84,10 @@ export default function Navbar() {
                   <span className="hidden sm:inline">{roleDashboard[user.role].label}</span>
                 </Link>
               )}
-              <span className={`hidden xl:inline text-sm ${overlay ? "text-white" : "text-slate-500"}`}>
+              <Bell key={user.user_id} className={link} />
+              <Link to="/account" className={`hidden xl:inline text-sm hover:underline ${overlay ? "text-white" : "text-slate-500"}`}>
                 Hi, <span className="font-semibold">{user.name}</span>
-              </span>
+              </Link>
               <button
                 onClick={handleLogout}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium text-white bg-slate-800 hover:bg-slate-900 transition"

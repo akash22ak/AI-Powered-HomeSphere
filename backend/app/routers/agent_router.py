@@ -1,12 +1,14 @@
 from datetime import datetime
 from typing import List
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth
 from ..database import get_db
+from ..notify import notify, title
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
@@ -143,6 +145,7 @@ def update_lead(
 def answer_visit(
     interest_id: int,
     payload: schemas.VisitDecision,
+    tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.agent)),
 ):
@@ -150,6 +153,9 @@ def answer_visit(
     if lead.visit_status is None:
         raise HTTPException(status_code=400, detail="The buyer has not asked for a visit")
     lead.visit_status = models.VisitStatus(payload.status)
+    confirmed = payload.status == models.VisitStatus.confirmed
+    notify(db, tasks, [lead.buyer_id], f"Your visit to the {title(lead.property)} is confirmed." if confirmed else
+           f"The agent can't make your visit to the {title(lead.property)}. Please suggest another time.", "/dashboard/buyer")
     db.commit()
     return lead
 
@@ -171,6 +177,7 @@ def my_closed_deals(
 @router.post("/transactions", response_model=schemas.TransactionOut, status_code=status.HTTP_201_CREATED)
 def finalize_transaction(
     payload: schemas.TransactionCreate,
+    tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.agent)),
 ):
@@ -217,6 +224,11 @@ def finalize_transaction(
             lead.closed_at = datetime.utcnow()
         else:
             reject_lead(lead, f"Property {prop.status.value} to another buyer")
+
+    notify(db, tasks, [prop.owner_id], f"Your {title(prop)} is now {prop.status.value}.", "/dashboard/seller")
+    notify(db, tasks, [winner.buyer_id], f"Your deal for the {title(prop)} is complete.", "/dashboard/buyer")
+    notify(db, tasks, [lead.buyer_id for lead in open_leads if lead is not winner],
+           f"The {title(prop)} you asked about is no longer available.", f"/browse?q={quote(prop.city)}")
 
     db.commit()
     db.refresh(txn)

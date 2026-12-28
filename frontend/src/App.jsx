@@ -6,6 +6,7 @@ import Navbar from "./components/Navbar";
 
 import Home from "./pages/Home";
 import Login from "./pages/Login";
+import { Account, ForgotPassword, ResetPassword } from "./pages/Password";
 import Browse from "./pages/Browse";
 import PropertyDetail from "./pages/PropertyDetail";
 import SellerDashboard from "./pages/SellerDashboard";
@@ -24,6 +25,9 @@ export default function App() {
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/login" element={<Login />} />
+              <Route path="/forgot-password" element={<ForgotPassword />} />
+              <Route path="/reset-password" element={<ResetPassword />} />
+              <Route path="/account" element={<ProtectedRoute><Account /></ProtectedRoute>} />
               <Route path="/browse" element={<Browse />} />
               <Route path="/property/:id" element={<PropertyDetail />} />
 
