@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { UserPlus, Trash2 } from "lucide-react";
 import * as api from "../api/client";
-import { reasonText } from "../reasons";
+import Badge from "../components/Badge";
+import { decisionText, reasonText } from "../reasons";
 
 export default function AdminDashboard() {
   const [agents, setAgents] = useState([]);
@@ -10,6 +11,9 @@ export default function AdminDashboard() {
   const [listings, setListings] = useState([]);
   const [rejected, setRejected] = useState([]);
   const [reports, setReports] = useState([]);
+  const [history, setHistory] = useState([]);
+  const [latest, setLatest] = useState([]);
+  const [takenDown, setTakenDown] = useState([]);
   const [loading, setLoading] = useState(true);
 
   const [addForm, setAddForm] = useState({ name: "", email: "", phone: "", password: "" });
@@ -20,14 +24,18 @@ export default function AdminDashboard() {
   const [removeStatus, setRemoveStatus] = useState({ loading: false, error: "" });
 
   const load = async () => {
-    const [a, t, l, r, reported] = await Promise.all([
+    const [a, t, l, r, reported, closed, newest, down] = await Promise.all([
       api.adminListAgents(), api.adminAllTransactions(), api.adminPendingListings(), api.adminRejected(), api.adminReports(),
+      api.adminReports(true), api.adminLatestListings(), api.adminTakenDown(),
     ]);
     setAgents(a.data);
     setTransactions(t.data);
     setListings(l.data);
     setRejected(r.data);
     setReports(reported.data);
+    setHistory(closed.data);
+    setLatest(newest.data);
+    setTakenDown(down.data);
     setLoading(false);
   };
 
@@ -81,9 +89,64 @@ export default function AdminDashboard() {
         <h2 className="font-display font-bold text-slate-800 mb-3">Reported Listings ({reports.length})</h2>
         <div className="space-y-4">
           {reports.map((r) => <ReportCard key={r.report_id} report={r} onDone={load} />)}
-          {reports.length === 0 && <p className="text-slate-400 text-sm">Nobody has reported a listing.</p>}
+          {reports.length === 0 && <p className="text-slate-400 text-sm">No reports are waiting for you.</p>}
         </div>
       </section>
+
+      <Table
+        title={`Report History (${history.length})`}
+        columns={["Property", "What was reported", "Reported by", "Decision", "Your reply", "Now"]}
+        empty="No reports have been closed yet."
+      >
+        {history.map((r) => (
+          <tr key={r.report_id} className="border-t border-slate-100 align-top">
+            <PropertyCell property={r.property} />
+            <td className="px-4 py-3 min-w-44">
+              {reasonText(r.reason)}
+              {r.details && <span className="block text-xs text-slate-500">{r.details}</span>}
+              <span className="block text-xs text-slate-400">{api.formatDate(r.created_at)}</span>
+            </td>
+            <Person {...r.user} />
+            <td className="px-4 py-3 whitespace-nowrap">
+              <span className={r.taken_down ? "font-medium text-rose-700" : "font-medium text-slate-700"}>{decisionText(r)}</span>
+              <span className="block text-xs text-slate-400">{api.formatDate(r.resolved_at)}</span>
+            </td>
+            <td className="px-4 py-3 min-w-40">{r.reply || "Not recorded"}</td>
+            <td className="px-4 py-3"><ListingBadge property={r.property} /></td>
+          </tr>
+        ))}
+      </Table>
+
+      <Table
+        title={`Property Taken Down (${takenDown.length})`}
+        columns={["Property", "Seller", "Agent", "Taken down", "Note"]}
+        empty="No property is taken down right now."
+      >
+        {takenDown.map((p) => (
+          <tr key={p.property_id} className="border-t border-slate-100 align-top">
+            <PropertyCell property={p} />
+            <Person {...p.owner} />
+            <Person {...(p.agent || { name: "—" })} />
+            <td className="px-4 py-3 whitespace-nowrap">
+              {p.review_status === "taken_down" ? "After a report" : "By the seller"}
+              {p.taken_down_at && <span className="block text-xs text-slate-400">{api.formatDate(p.taken_down_at)}</span>}
+            </td>
+            <td className="px-4 py-3 min-w-40">{p.review_note || "—"}</td>
+          </tr>
+        ))}
+      </Table>
+
+      <Table title="New Listings (latest 20)" columns={["Property", "Seller", "Agent", "Posted", "Status"]} empty="No listings yet.">
+        {latest.map((p) => (
+          <tr key={p.property_id} className="border-t border-slate-100 align-top">
+            <PropertyCell property={p} />
+            <Person {...p.owner} />
+            <Person {...(p.agent || { name: "—" })} />
+            <td className="px-4 py-3 whitespace-nowrap">{api.formatDate(p.created_at)}</td>
+            <td className="px-4 py-3"><ListingBadge property={p} /></td>
+          </tr>
+        ))}
+      </Table>
 
       <div className="grid lg:grid-cols-2 gap-8 mb-10">
         <section className="bg-white border border-slate-200 rounded-2xl p-6">
@@ -227,6 +290,7 @@ function ReviewCard({ property, onDone }) {
           <p className="text-sm text-slate-500">
             {api.priceText(property)} · For {property.listing_type} · {property.area_sqft ?? "—"} sqft
           </p>
+          <p className="text-xs text-slate-400">Agent: {property.agent?.name || "none yet, please add one"}</p>
         </div>
         <p className="text-sm text-slate-500 sm:text-right">
           {property.owner.name}
@@ -276,14 +340,16 @@ function ReviewCard({ property, onDone }) {
 }
 
 function ReportCard({ report, onDone }) {
-  const [note, setNote] = useState(null); // null until "Take down" is clicked
+  const [takeDown, setTakeDown] = useState(null); // null until one of the two buttons is clicked
+  const [reply, setReply] = useState("");
   const [state, setState] = useState({ loading: false, error: "" });
   const { property, user } = report;
 
-  const decide = async (takeDown) => {
+  const handleSubmit = async (e) => {
+    e.preventDefault();
     setState({ loading: true, error: "" });
     try {
-      await api.adminResolveReport(report.report_id, takeDown, takeDown ? note : null);
+      await api.adminResolveReport(report.report_id, takeDown, reply);
       await onDone();
     } catch (err) {
       setState({ loading: false, error: api.errorMessage(err, "Could not save your decision.") });
@@ -300,24 +366,58 @@ function ReportCard({ report, onDone }) {
       </p>
       <p className="mt-1 text-xs text-slate-500">Reported by {user.name} ({user.email}) on {api.formatDate(report.created_at)}</p>
       {state.error && <p role="alert" className="mt-3 text-rose-600">{state.error}</p>}
-      {note === null ? (
+      {takeDown === null ? (
         <div className="flex gap-3 mt-4">
-          <button onClick={() => decide(false)} disabled={state.loading} className="px-4 py-2 rounded-lg border border-slate-300 font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-60 transition">Listing is fine</button>
-          <button onClick={() => setNote("")} disabled={state.loading} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 disabled:opacity-60 transition">Take down</button>
+          <button onClick={() => setTakeDown(false)} className="px-4 py-2 rounded-lg border border-slate-300 font-medium text-slate-600 hover:bg-slate-50 transition">Listing is fine</button>
+          <button onClick={() => setTakeDown(true)} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 transition">Take down</button>
         </div>
       ) : (
-        <form onSubmit={(e) => { e.preventDefault(); decide(true); }} className="mt-4 flex flex-wrap gap-3 items-end">
+        <form onSubmit={handleSubmit} className="mt-4 flex flex-wrap gap-3 items-end">
           <label className="flex-1 min-w-60 text-slate-600">
-            What should the seller fix?
-            <input required maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500" />
+            {takeDown
+              ? "Why is it taken down? The seller, the agent and the buyers concerned will see this."
+              : `Your reply to ${user.name}. Only they will see this.`}
+            <input required maxLength={300} value={reply} onChange={(e) => setReply(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500" />
           </label>
-          <button type="submit" disabled={state.loading} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 disabled:opacity-60 transition">Take down</button>
-          <button type="button" onClick={() => setNote(null)} className="px-3 py-2 text-slate-500 hover:text-slate-700">Cancel</button>
+          <button type="submit" disabled={state.loading} className={`px-4 py-2 rounded-lg text-white font-semibold disabled:opacity-60 transition ${takeDown ? "bg-rose-600 hover:bg-rose-700" : "bg-brand-600 hover:bg-brand-700"}`}>
+            {takeDown ? "Take down" : "Send reply"}
+          </button>
+          <button type="button" onClick={() => setTakeDown(null)} className="px-3 py-2 text-slate-500 hover:text-slate-700">Cancel</button>
         </form>
       )}
     </div>
   );
 }
+
+function Table({ title, columns, empty, children }) {
+  return (
+    <section className="mb-10">
+      <h2 className="font-display font-bold text-slate-800 mb-3">{title}</h2>
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-auto max-h-[28rem]">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-50 text-slate-500 sticky top-0">
+            <tr>{columns.map((h) => <th key={h} className="text-left px-4 py-3 whitespace-nowrap">{h}</th>)}</tr>
+          </thead>
+          <tbody>{children}</tbody>
+        </table>
+        {children.length === 0 && <p className="p-4 text-slate-400 text-sm">{empty}</p>}
+      </div>
+    </section>
+  );
+}
+
+function PropertyCell({ property }) {
+  return (
+    <td className="px-4 py-3 min-w-48">
+      <Link to={`/property/${property.property_id}`} className="font-medium text-slate-800 hover:underline">{api.propertyTitle(property)}</Link>
+      <span className="block text-xs text-slate-400">Property #{property.property_id} · {api.priceText(property)}</span>
+    </td>
+  );
+}
+
+const ListingBadge = ({ property: p }) => (
+  <Badge status={p.status === "sold" || p.status === "rented" ? p.status : p.review_status} />
+);
 
 function Person({ name, phone, email }) {
   return (

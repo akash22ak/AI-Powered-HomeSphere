@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import List
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .. import matching, models, schemas, auth
 from ..database import get_db
@@ -94,6 +94,41 @@ def delete_agent(
     return None
 
 
+def _listings(db: Session):
+    return db.query(models.Property).options(
+        joinedload(models.Property.sale_detail),
+        joinedload(models.Property.rental_detail),
+        joinedload(models.Property.owner),
+        selectinload(models.Property.agent_assignments).joinedload(models.AgentAssignment.agent),
+    )
+
+
+@router.get("/listings/latest", response_model=List[schemas.AdminListingOut])
+def latest_listings(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
+):
+    """The newest 20, whatever became of them."""
+    return _listings(db).order_by(models.Property.created_at.desc(), models.Property.property_id.desc()).limit(20).all()
+
+
+@router.get("/listings/taken-down", response_model=List[schemas.AdminListingOut])
+def taken_down_listings(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
+):
+    """By their sellers or by an admin, latest first."""
+    return (
+        _listings(db)
+        .filter(
+            models.Property.review_status.in_((models.ReviewStatus.withdrawn, models.ReviewStatus.taken_down)),
+            models.Property.status.in_(OPEN_LISTING),
+        )
+        .order_by(models.Property.taken_down_at.desc())
+        .all()
+    )
+
+
 @router.get("/listings", response_model=List[schemas.AdminListingOut])
 def listings_to_review(
     db: Session = Depends(get_db),
@@ -101,12 +136,7 @@ def listings_to_review(
 ):
     """Listings waiting for approval, oldest first."""
     return (
-        db.query(models.Property)
-        .options(
-            joinedload(models.Property.sale_detail),
-            joinedload(models.Property.rental_detail),
-            joinedload(models.Property.owner),
-        )
+        _listings(db)
         .filter(models.Property.review_status == models.ReviewStatus.pending)
         .order_by(models.Property.updated_at)
         .all()
@@ -131,13 +161,12 @@ def review_listing(
         prop.review_status = models.ReviewStatus.live
         prop.review_note = None
         prop.confirmed_at, prop.reminded_at = datetime.utcnow(), None
-        had_agent = bool(prop.agent_assignments)
-        assign_unassigned_listings(db)
+        assign_unassigned_listings(db)  # a listing posted while there was no agent
+        db.flush()
+        db.refresh(prop, ["agent_assignments"])
         notify(db, tasks, [prop.owner_id], f"Your {title(prop)} is approved and live.", f"/property/{property_id}")
-        if not had_agent:
-            db.flush()
-            agent_ids = db.query(models.AgentAssignment.agent_id).filter(models.AgentAssignment.property_id == property_id)
-            notify(db, tasks, [i for (i,) in agent_ids], f"New listing for you: {title(prop)}.", "/dashboard/agent")
+        notify(db, tasks, [a.agent_id for a in prop.agent_assignments], f"The {title(prop)} you look after is approved and live.",
+               "/dashboard/agent")
     else:
         prop.review_status = models.ReviewStatus.rejected
         prop.review_note = payload.note.strip()
@@ -151,17 +180,17 @@ def review_listing(
 
 
 @router.get("/reports", response_model=List[schemas.ReportOut])
-def open_reports(
+def reports(
+    closed: bool = False,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
 ):
-    return (
-        db.query(models.ListingReport)
-        .options(joinedload(models.ListingReport.property), joinedload(models.ListingReport.user))
-        .filter(models.ListingReport.resolved_at.is_(None))
-        .order_by(models.ListingReport.created_at)
-        .all()
-    )
+    """The open ones, oldest first; or the history, latest decision first."""
+    R = models.ListingReport
+    query = db.query(R).options(joinedload(R.property), joinedload(R.user))
+    if closed:
+        return query.filter(R.resolved_at.is_not(None)).order_by(R.resolved_at.desc(), R.report_id.desc()).all()
+    return query.filter(R.resolved_at.is_(None)).order_by(R.created_at).all()
 
 
 @router.post("/reports/{report_id}/resolve", status_code=status.HTTP_204_NO_CONTENT)
@@ -172,22 +201,37 @@ def resolve_report(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
 ):
-    """Closes a report. Taking the listing down sends it back to the seller and closes every report on it."""
+    """
+    Closes a report and tells whoever sent it. Taking the listing down also closes every other report on it,
+    and tells the seller, the agent and the buyers still waiting on it.
+    """
     R = models.ListingReport
     report = db.query(R).filter(R.report_id == report_id, R.resolved_at.is_(None)).first()
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
-    report.resolved_at = datetime.utcnow()
+    prop = report.property
+    closing = [report]
     if payload.take_down:
-        prop = report.property
         if prop.status not in OPEN_LISTING:
             raise HTTPException(status_code=400, detail=f"This property is already {prop.status.value}")
-        prop.review_status = models.ReviewStatus.rejected
-        prop.review_note = payload.note
-        db.query(R).filter(R.property_id == prop.property_id, R.resolved_at.is_(None)).update(
-            {R.resolved_at: report.resolved_at}
-        )
-        notify(db, tasks, [prop.owner_id], f"We took down your {title(prop)} after a report: {payload.note}", "/dashboard/seller")
+        closing = db.query(R).options(joinedload(R.user)).filter(R.property_id == prop.property_id, R.resolved_at.is_(None)).all()
+    now = datetime.utcnow()
+    for r in closing:
+        r.resolved_at, r.taken_down, r.reply = now, payload.take_down, payload.reply
+
+    outcome = "We took it down" if payload.take_down else "We checked it and it stays on the site"
+    for r in closing:
+        notify(db, tasks, [r.user_id], f"You reported the {title(prop)}. {outcome}: {payload.reply}", f"/dashboard/{r.user.role.value}")
+    if payload.take_down:
+        prop.review_status = models.ReviewStatus.taken_down
+        prop.review_note = payload.reply
+        prop.taken_down_at = now
+        news = f"{title(prop)} was taken down after a report: {payload.reply}"
+        notify(db, tasks, [prop.owner_id], f"Your {news}", "/dashboard/seller")
+        notify(db, tasks, [a.agent_id for a in prop.agent_assignments], f"The {news}", "/dashboard/agent")
+        reporters = {r.user_id for r in closing}
+        waiting = {lead.buyer_id for lead in prop.interests if lead.status in OPEN_LEAD}
+        notify(db, tasks, waiting - reporters, f"The {title(prop)} you asked about was taken down: {payload.reply}", "/dashboard/buyer")
     db.commit()
 
 

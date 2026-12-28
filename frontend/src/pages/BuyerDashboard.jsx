@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { CalendarClock } from "lucide-react";
 import * as api from "../api/client";
 import Badge from "../components/Badge";
+import MyReports from "../components/MyReports";
 import PropertyCard from "../components/PropertyCard";
 import { useShortlist } from "../context/ShortlistContext";
 
@@ -34,7 +35,7 @@ export default function BuyerDashboard() {
   return (
     <div className="max-w-4xl mx-auto px-6 py-10">
       <h1 className="font-display text-2xl font-bold text-slate-800 mb-1">My Dashboard</h1>
-      <p className="text-slate-500 mb-8">Track your call requests, site visits, shortlist and completed deals.</p>
+      <p className="text-slate-500 mb-8">Track your call requests, site visits, shortlist, completed deals and reports.</p>
       {error && <p className="text-sm text-rose-600 mb-6">{error}</p>}
 
       <section className="mb-10">
@@ -48,7 +49,13 @@ export default function BuyerDashboard() {
                 </Link>
                 <Badge status={i.status} />
               </div>
-              {(i.status === "pending" || i.status === "contacted") && <Visit interest={i} onChange={replaceInterest} />}
+              {i.property.taken_down_note && (
+                <p className="mt-2 text-sm text-rose-700 bg-rose-50 rounded-lg px-3 py-2">This property was taken down. Admin's note: {i.property.taken_down_note}</p>
+              )}
+              {i.property.review_status === "withdrawn" && (
+                <p className="mt-2 text-sm text-slate-600 bg-slate-50 rounded-lg px-3 py-2">The seller took this property down.</p>
+              )}
+              {!i.property.taken_down_note && (i.status === "pending" || i.status === "contacted") && <Visit interest={i} onChange={replaceInterest} />}
             </div>
           ))}
           {interests.length === 0 && (
@@ -83,6 +90,8 @@ export default function BuyerDashboard() {
           {transactions.length === 0 && <p className="text-slate-400 text-sm">No completed purchases/rentals yet.</p>}
         </div>
       </section>
+
+      <MyReports always />
     </div>
   );
 }

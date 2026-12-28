@@ -8,18 +8,19 @@ from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth
 from ..database import get_db
-from ..notify import notify, title
+from ..notify import notify, notify_admins, title
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
 OPEN_LISTING = (models.PropertyStatus.available, models.PropertyStatus.held)
+WITH_AGENT = (models.ReviewStatus.pending, models.ReviewStatus.live)  # listings that need an agent
 OPEN_LEAD = (models.InterestStatus.pending, models.InterestStatus.contacted)
 
 
 def assign_unassigned_listings(db: Session) -> None:
     """
-    Gives every live, open listing without an agent to the active agent with the
-    fewest open listings, along with any leads already waiting on it.
+    Gives every new or live listing without an agent to the active agent with the
+    fewest of them, along with any leads already waiting on it.
     Does nothing while there are no active agents. The caller commits.
     """
     db.flush()
@@ -31,7 +32,7 @@ def assign_unassigned_listings(db: Session) -> None:
             models.Property,
             (models.Property.property_id == models.AgentAssignment.property_id)
             & models.Property.status.in_(OPEN_LISTING)
-            & (models.Property.review_status == models.ReviewStatus.live),
+            & models.Property.review_status.in_(WITH_AGENT),
         )
         .filter(models.User.role == models.UserRole.agent, models.User.is_active)
         .group_by(models.User.user_id)
@@ -43,7 +44,7 @@ def assign_unassigned_listings(db: Session) -> None:
         db.query(models.Property)
         .filter(
             models.Property.status.in_(OPEN_LISTING),
-            models.Property.review_status == models.ReviewStatus.live,
+            models.Property.review_status.in_(WITH_AGENT),
             ~models.Property.agent_assignments.any(),
         )
         .order_by(models.Property.property_id)
@@ -58,7 +59,7 @@ def assign_unassigned_listings(db: Session) -> None:
         ).update({models.Interest.agent_id: agent_id})
 
 
-@router.get("/properties", response_model=List[schemas.PropertyOut])
+@router.get("/properties", response_model=List[schemas.ManagedListingOut])
 def my_managed_properties(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.agent)),
@@ -68,6 +69,7 @@ def my_managed_properties(
         .join(models.AgentAssignment)
         .options(joinedload(models.Property.sale_detail), joinedload(models.Property.rental_detail))
         .filter(models.AgentAssignment.agent_id == current_user.user_id)
+        .order_by(models.Property.created_at.desc(), models.Property.property_id.desc())
         .all()
     )
 
@@ -226,6 +228,7 @@ def finalize_transaction(
             reject_lead(lead, f"Property {prop.status.value} to another buyer")
 
     notify(db, tasks, [prop.owner_id], f"Your {title(prop)} is now {prop.status.value}.", "/dashboard/seller")
+    notify_admins(db, tasks, f"{current_user.name} closed a deal: the {title(prop)} is {prop.status.value}.")
     notify(db, tasks, [winner.buyer_id], f"Your deal for the {title(prop)} is complete.", "/dashboard/buyer")
     notify(db, tasks, [lead.buyer_id for lead in open_leads if lead is not winner],
            f"The {title(prop)} you asked about is no longer available.", f"/browse?q={quote(prop.city)}")

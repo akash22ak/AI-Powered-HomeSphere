@@ -37,13 +37,14 @@ def test_everyone_hears_about_their_part(client, account, emails):
 
     prop = post_listing(seller, sale(), live=False)
     assert news(admin) == ["New listing to approve: 2 BHK apartment in Wakad, Pune."]
+    assert news(agent)[0].startswith("New listing for you: 2 BHK apartment in Wakad, Pune.")
     admin.post(f"/admin/listings/{prop}/review", json={"approve": False, "note": "Add photos"})
     assert "Add photos" in news(seller)[0]
     seller.post(f"/seller/properties/{prop}/relist")
     assert news(admin)[0].startswith("Listing to approve again")
     admin.post(f"/admin/listings/{prop}/review", json={"approve": True})
     assert "approved and live" in news(seller)[0]
-    assert news(agent) == ["New listing for you: 2 BHK apartment in Wakad, Pune."]
+    assert "you look after is approved and live" in news(agent)[0]
 
     lead = call(asha, prop)
     call(ravi, prop)
@@ -55,7 +56,8 @@ def test_everyone_hears_about_their_part(client, account, emails):
     assert "is confirmed" in news(asha)[0]
     agent.post("/agent/transactions", json={"property_id": prop, "buyer_id": asha.id, "final_price": 5e6})
     assert "is complete" in news(asha)[0] and "no longer available" in news(ravi)[0] and "is now sold" in news(seller)[0]
-    assert len([to for to, _ in emails if to == agent.email]) == len(news(agent)) == 4
+    assert news(admin)[0] == "a closed a deal: the 2 BHK apartment in Wakad, Pune is sold."
+    assert len([to for to, _ in emails if to == agent.email]) == len(news(agent)) == 5
 
 
 def test_reading_notifications(client, account, emails):
@@ -74,9 +76,10 @@ def test_reading_notifications(client, account, emails):
 def test_a_failed_request_tells_nobody(client, account, emails):
     agent, seller, buyer = account("agent", "a"), account("seller", "s"), account("buyer", "b")
     prop = post_listing(seller, sale())
+    emails.clear()
     call(buyer, prop)
     assert buyer.post(f"/properties/{prop}/interest", json={"name": "A", "phone": "9876543210"}).status_code == 400
-    assert len(news(agent)) == 1 and len(emails) == 1
+    assert len(news(agent)) == 2 and len(emails) == 1  # the new listing and the call
 
 
 def test_forgot_password(client, account, emails):
@@ -125,6 +128,7 @@ def test_still_available(client, account, emails):
     shown = lambda: {p["property_id"] for p in client.get("/properties").json()["items"]}
     status = lambda: next(p for p in seller.get("/seller/properties").json() if p["property_id"] == old)
 
+    emails.clear()
     age(old, confirmed_at=100)  # even after a long gap, the seller is asked before anything is hidden
     assert freshness.check() == (1, 0) and freshness.check() == (0, 0)
     assert "still available?" in news(seller)[0] and len(emails) == 1
@@ -161,13 +165,84 @@ def test_reports(client, account, emails):
     assert (second["details"], second["user"]["email"], first["property"]["owner"]["email"]) == ("Fake address", b.email, seller.email)
     assert a.get("/admin/reports").status_code == 403
 
-    assert decide(first["report_id"], take_down=False) == 204
+    assert decide(first["report_id"], take_down=False) == 422  # the reporter always gets a reply
+    assert decide(first["report_id"], take_down=False, reply="The owner says it's for sale") == 204
     assert client.get(f"/properties/{prop}").status_code == 200
     assert report(a) == 204  # a new report is fine once the old one is closed
     assert decide(second["report_id"], take_down=True) == 422
-    assert decide(second["report_id"], take_down=True, note="Fix the address") == 204
+    assert decide(second["report_id"], take_down=True, reply="Fix the address") == 204
     assert admin.get("/admin/reports").json() == []  # every report on it is closed
     assert client.get(f"/properties/{prop}").status_code == 404 and "Fix the address" in news(seller)[0]
+
+
+def test_who_sees_a_decision(client, account, emails):
+    admin, agent, other_agent = account("admin", "root"), account("agent", "a"), account("agent", "a2")
+    seller, asha, ravi, meena = account("seller", "s"), account("buyer", "asha"), account("buyer", "ravi"), account("buyer", "meena")
+    prop = post_listing(seller, sale())
+    call(ravi, prop)
+    everyone = {"asha": asha, "ravi": ravi, "meena": meena, "seller": seller, "agent": agent, "other": other_agent}
+    told = lambda text: {name for name, who in everyone.items() if any(text in n for n in news(who))}
+    history = lambda: admin.get("/admin/reports", params={"closed": True}).json()
+
+    def report(who):
+        assert who.post(f"/properties/{prop}/report", json={"reason": "sold"}).status_code == 204
+        return admin.get("/admin/reports").json()[0]["report_id"]
+
+    # Not taken down: only the buyer who reported it, and admins.
+    admin.post(f"/admin/reports/{report(asha)}/resolve", json={"take_down": False, "reply": "Still for sale"})
+    assert told("Still for sale") == {"asha"}
+    [mine] = asha.get("/properties/my-reports").json()
+    assert (mine["taken_down"], mine["reply"], mine["property"]["review_status"]) == (False, "Still for sale", "live")
+    assert ravi.get("/properties/my-reports").json() == [] and client.get("/properties/my-reports").status_code == 401
+    assert [(r["taken_down"], r["reply"], r["user"]["email"]) for r in history()] == [(False, "Still for sale", asha.email)]
+
+    # Taken down: everyone concerned, and nobody else.
+    admin.post(f"/admin/reports/{report(asha)}/resolve", json={"take_down": True, "reply": "Wrong address"})
+    assert told("Wrong address") == {"asha", "ravi", "seller", "agent"}
+    assert asha.get("/properties/my-reports").json()[0]["reply"] == "Wrong address"
+    assert ravi.get("/buyer/interests").json()[0]["property"]["taken_down_note"] == "Wrong address"
+    for who, url in ((seller, "/seller/properties"), (agent, "/agent/properties"), (admin, "/admin/listings/taken-down")):
+        [p] = who.get(url).json()
+        assert (p["review_status"], p["review_note"]) == ("taken_down", "Wrong address") and p["taken_down_at"]
+    assert seller.post(f"/seller/properties/{prop}/withdraw").status_code == 400
+
+    # Fixed and approved again: no longer taken down, but the history stays.
+    assert seller.post(f"/seller/properties/{prop}/relist").json()["review_status"] == "pending"
+    admin.post(f"/admin/listings/{prop}/review", json={"approve": True})
+    assert admin.get("/admin/listings/taken-down").json() == [] and client.get(f"/properties/{prop}").status_code == 200
+    assert [r["taken_down"] for r in history()] == [True, False]
+
+    # The seller takes it down: the agent and admins see it too.
+    seller.post(f"/seller/properties/{prop}/withdraw")
+    assert "seller took down" in news(agent)[0]
+    [p] = admin.get("/admin/listings/taken-down").json()
+    assert p["review_status"] == "withdrawn" and p["taken_down_at"] and p["agent"]["email"] == agent.email
+    for url in ("/admin/listings/latest", "/admin/listings/taken-down"):
+        assert seller.get(url).status_code == 403
+
+
+def test_new_listings_and_deals_show_to_everyone_concerned(client, account, emails):
+    admin, seller, buyer = account("admin", "root"), account("seller", "s"), account("buyer", "b")
+    first = post_listing(seller, sale(), live=False)  # nobody to give it to yet
+    assert admin.get("/admin/listings/latest").json()[0]["agent"] is None
+    a1, a2 = account("agent", "a1"), account("agent", "a2")
+    second, third = post_listing(seller, sale(), live=False), post_listing(seller, sale(), live=False)
+
+    # Shared out evenly before approval, including the one that was waiting.
+    held = {a: {p["property_id"] for p in who.get("/agent/properties").json()} for a, who in (("a1", a1), ("a2", a2))}
+    assert held["a1"] | held["a2"] == {first, second, third} and {len(h) for h in held.values()} == {1, 2}
+    assert [p["property_id"] for p in admin.get("/admin/listings/latest").json()] == [third, second, first]
+    mine = seller.get("/seller/properties").json()
+    assert all(p["agent"] and p["deal"] is None for p in mine)
+
+    admin.post(f"/admin/listings/{first}/review", json={"approve": True})
+    call(buyer, first)
+    agent = a1 if first in held["a1"] else a2
+    assert agent.post("/agent/transactions", json={"property_id": first, "buyer_id": buyer.id, "final_price": 4.9e6}).status_code == 201
+    deal = next(p for p in seller.get("/seller/properties").json() if p["property_id"] == first)["deal"]
+    assert (deal["final_price"], deal["buyer_name"]) == (4.9e6, "Asha")
+    for who, url in ((buyer, "/buyer/transactions"), (agent, "/agent/transactions"), (admin, "/admin/transactions")):
+        assert [t["final_price"] for t in who.get(url).json()] == [4.9e6]
 
 
 def test_mail_failures_stay_quiet(monkeypatch):

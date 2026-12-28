@@ -179,14 +179,31 @@ class PropertyPage(BaseModel):
     matched: bool = False  # sorted by how well they fit `like`
 
 
+class SellerDealOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    buyer_name: Optional[str] = None
+    final_price: float
+    transaction_date: UTCDateTime
+
+
 class SellerPropertyOut(PropertyOut):
     review_note: Optional[str] = None
+    taken_down_at: Optional[UTCDateTime] = None
+    agent: Optional[UserOut] = None
+    deal: Optional[SellerDealOut] = None  # once sold or rented
     reminded_at: Optional[UTCDateTime] = None  # set while we wait for "still available"
     open_leads: int = 0
 
 
-class AdminListingOut(PropertyOut):
+class ManagedListingOut(PropertyOut):
+    """What the listing's agent and admins see."""
     owner: UserOut
+    review_note: Optional[str] = None
+    taken_down_at: Optional[UTCDateTime] = None
+
+
+class AdminListingOut(ManagedListingOut):
+    agent: Optional[UserOut] = None
 
 
 class ReviewDecision(BaseModel):
@@ -213,24 +230,30 @@ class ReportCreate(BaseModel):
         return self
 
 
-class ReportOut(BaseModel):
+class ReportBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     report_id: int
     reason: str
     details: Optional[str] = None
     created_at: UTCDateTime
+    resolved_at: Optional[UTCDateTime] = None
+    taken_down: Optional[bool] = None
+    reply: Optional[str] = None
+
+
+class ReportOut(ReportBase):
     user: UserOut
     property: AdminListingOut
 
 
 class ReportDecision(BaseModel):
     take_down: bool
-    note: OptionalText(300) = None  # for the seller
+    reply: OptionalText(300) = None  # for whoever reported it, and for everyone concerned if it is taken down
 
     @model_validator(mode="after")
-    def note_when_taking_down(self):
-        if self.take_down and not self.note:
-            raise ValueError("Tell the seller what to fix")
+    def reply_given(self):
+        if not self.reply:
+            raise ValueError("Write a reply")
         return self
 
 
@@ -283,6 +306,16 @@ class PropertySummary(BaseModel):
     locality: Optional[str] = None
 
 
+class PropertyState(PropertySummary):
+    """For the buyers concerned, who can't open the page of a listing that isn't live."""
+    review_status: ReviewStatus
+    taken_down_note: Optional[str] = None
+
+
+class MyReportOut(ReportBase):
+    property: PropertyState
+
+
 class InterestOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     interest_id: int
@@ -295,7 +328,7 @@ class InterestOut(BaseModel):
     visit_at: Optional[UTCDateTime] = None
     visit_status: Optional[VisitStatus] = None
     created_at: UTCDateTime
-    property: PropertySummary
+    property: PropertyState
 
 
 class LeadUpdate(BaseModel):

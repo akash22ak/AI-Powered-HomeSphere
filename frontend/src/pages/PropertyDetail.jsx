@@ -17,6 +17,14 @@ const browse = (params) => `/browse?${new URLSearchParams(params)}`;
 const range = (values) => [Math.min(...values), Math.max(...values)];
 
 // A new id gets a fresh page, so nothing carries over between properties.
+const NOT_PUBLIC = {
+  pending: "waiting for approval",
+  rejected: "waiting for the seller to make a change",
+  withdrawn: "taken down by the seller",
+  taken_down: "taken down after a report",
+  expired: "hidden until the seller confirms it is still available",
+};
+
 export default function PropertyDetail() {
   const { id } = useParams();
   return <PropertyPage key={id} id={Number(id)} />;
@@ -61,7 +69,7 @@ function PropertyPage({ id }) {
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         {property.review_status !== "live" && (
           <p className="mt-4 text-sm text-amber-800 bg-amber-50 rounded-lg px-4 py-3">
-            Not public: this listing is {{ pending: "waiting for approval", expired: "hidden until the seller confirms it is still available" }[property.review_status] || property.review_status}.
+            Not public: this listing is {NOT_PUBLIC[property.review_status]}.
           </p>
         )}
         <Summary property={property} />

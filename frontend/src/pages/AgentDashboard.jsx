@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { CalendarClock, Phone } from "lucide-react";
 import * as api from "../api/client";
 import Badge from "../components/Badge";
+import MyReports from "../components/MyReports";
 
 const REASONS = [
   "Budget too low", "Didn't like the property", "Bought or rented elsewhere", "Not reachable", "Changed their mind", "Other",
@@ -37,6 +39,9 @@ export default function AgentDashboard() {
     setDealForm((prev) => ({ ...prev, [interestId]: { ...prev[interestId], [field]: value } }));
   };
 
+  const isDown = (p) => ["withdrawn", "taken_down"].includes(p.review_status) && ["available", "held"].includes(p.status);
+  const takenDown = properties.filter(isDown).toSorted((a, b) => new Date(b.taken_down_at) - new Date(a.taken_down_at));
+  const managed = properties.filter((p) => !isDown(p));
   // Several buyers can ask about one property, so show them together.
   const requestsByProperty = Object.values(Object.groupBy(interests, (i) => i.property_id));
 
@@ -102,6 +107,9 @@ export default function AgentDashboard() {
                 <p className="text-xs text-slate-400">
                   Property #{property.property_id} · For {property.listing_type} · {requests.length} waiting
                 </p>
+                {property.taken_down_note && (
+                  <p className="mt-2 text-sm text-rose-700 bg-rose-50 rounded-lg px-3 py-2">Taken down after a report: {property.taken_down_note}</p>
+                )}
                 {requests.map((i) => (
                   <div key={i.interest_id} className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap gap-3 items-end justify-between">
                     <div>
@@ -186,18 +194,39 @@ export default function AgentDashboard() {
       </section>
 
       <section className="mb-10">
-        <h2 className="font-display font-bold text-slate-800 mb-3">Properties You Manage ({properties.length})</h2>
+        <h2 className="font-display font-bold text-slate-800 mb-3">Property Taken Down ({takenDown.length})</h2>
+        <div className="space-y-3">
+          {takenDown.map((p) => (
+            <div key={p.property_id} className="bg-white border border-slate-200 rounded-xl p-4 text-sm">
+              <Link to={`/property/${p.property_id}`} className="font-semibold text-slate-800 hover:underline">{api.propertyTitle(p)}</Link>
+              <p className="text-slate-500">
+                Property #{p.property_id} · Seller: {[p.owner.name, p.owner.phone].filter(Boolean).join(", ")}
+              </p>
+              <p className="mt-2 text-rose-700 bg-rose-50 rounded-lg px-3 py-2">
+                {p.review_status === "taken_down" ? "Taken down after a report" : "Taken down by the seller"}
+                {p.taken_down_at && ` on ${api.formatDate(p.taken_down_at)}`}{p.review_note && `. Admin's note: ${p.review_note}`}
+              </p>
+            </div>
+          ))}
+          {takenDown.length === 0 && <p className="text-slate-400 text-sm">None of your properties is taken down.</p>}
+        </div>
+      </section>
+
+      <section className="mb-10">
+        <h2 className="font-display font-bold text-slate-800 mb-3">Properties You Manage ({managed.length})</h2>
         <div className="grid sm:grid-cols-2 gap-4">
-          {properties.map((p) => (
-            <div key={p.property_id} className="bg-white border border-slate-200 rounded-xl p-4 flex justify-between items-center">
+          {managed.map((p) => (
+            <div key={p.property_id} className="bg-white border border-slate-200 rounded-xl p-4 flex justify-between items-center gap-3">
               <div>
-                <p className="font-semibold text-slate-800">{api.propertyTitle(p)}</p>
-                <p className="text-xs text-slate-400">Property #{p.property_id}</p>
+                <Link to={`/property/${p.property_id}`} className="font-semibold text-slate-800 hover:underline">{api.propertyTitle(p)}</Link>
+                <p className="text-xs text-slate-400">
+                  Property #{p.property_id} · For {p.listing_type} · Posted {api.formatDate(p.created_at)} by {p.owner.name}
+                </p>
               </div>
               <Badge status={p.status === "available" && p.review_status !== "live" ? p.review_status : p.status} />
             </div>
           ))}
-          {properties.length === 0 && <p className="text-slate-400 text-sm">No properties assigned yet.</p>}
+          {managed.length === 0 && <p className="text-slate-400 text-sm">No properties assigned yet.</p>}
         </div>
       </section>
 
@@ -240,6 +269,8 @@ export default function AgentDashboard() {
           {rejected.length === 0 && <p className="text-slate-400 text-sm">Nobody so far.</p>}
         </div>
       </section>
+
+      <MyReports />
     </div>
   );
 }

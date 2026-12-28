@@ -35,6 +35,7 @@ class ReviewStatus(str, enum.Enum):
     rejected = "rejected"    # sent back to the seller with a note
     withdrawn = "withdrawn"  # taken down by the seller
     expired = "expired"      # hidden until the seller confirms it is still available
+    taken_down = "taken_down"  # taken down by an admin after a report
 
 
 class VisitStatus(str, enum.Enum):
@@ -98,7 +99,8 @@ class Property(Base):
         Enum(ReviewStatus, native_enum=False, length=20),
         nullable=False, default=ReviewStatus.pending, server_default="pending", index=True,
     )
-    review_note = Column(String(300))  # why an admin sent it back
+    review_note = Column(String(300))  # why an admin sent it back or took it down
+    taken_down_at = Column(DateTime)  # by the seller or an admin; empty once it is sent for approval again
     confirmed_at = Column(DateTime, default=datetime.utcnow)  # when the seller last said it is available
     reminded_at = Column(DateTime)  # when they were asked again; empty once they answer
 
@@ -120,6 +122,15 @@ class Property(Base):
     @property
     def posted_by(self) -> str:
         return self.owner.name
+
+    @property
+    def agent(self):
+        return self.agent_assignments[0].agent if self.agent_assignments else None
+
+    @property
+    def taken_down_note(self):
+        """The admin's reply, for the buyers waiting on this listing."""
+        return self.review_note if self.review_status == ReviewStatus.taken_down else None
 
 
 class PropertyPhoto(Base):
@@ -171,7 +182,7 @@ class Notification(Base):
 
 
 class ListingReport(Base):
-    """Someone says a listing is wrong. Open until an admin resolves it."""
+    """Someone says a listing is wrong. Open until an admin resolves it, then kept as history."""
     __tablename__ = "listing_reports"
 
     report_id = Column(Integer, primary_key=True)
@@ -181,6 +192,8 @@ class ListingReport(Base):
     details = Column(String(500))
     created_at = Column(DateTime, default=datetime.utcnow)
     resolved_at = Column(DateTime)
+    taken_down = Column(Boolean)  # the decision; empty while open, and on reports closed before it was recorded
+    reply = Column(String(300))
 
     property = relationship("Property")
     user = relationship("User")

@@ -130,6 +130,7 @@ export const listCities = () => api.get("/properties/cities");
 export const getProperty = (id) => api.get(`/properties/${id}`);
 export const similarProperties = (id) => api.get(`/properties/${id}/similar`);
 export const createProperty = (payload) => api.post("/properties", payload);
+export const myReports = () => api.get("/properties/my-reports");
 export const reportListing = (id, payload) => api.post(`/properties/${id}/report`, payload);
 export const requestCall = (propertyId, payload) => api.post(`/properties/${propertyId}/interest`, payload);
 
@@ -189,8 +190,10 @@ export const finalizeTransaction = (payload) => api.post("/agent/transactions", 
 export const adminRejected = () => api.get("/admin/interests/rejected");
 export const adminPendingListings = () => api.get("/admin/listings");
 export const adminReviewListing = (id, approve, note) => api.post(`/admin/listings/${id}/review`, { approve, note });
-export const adminReports = () => api.get("/admin/reports");
-export const adminResolveReport = (id, takeDown, note) => api.post(`/admin/reports/${id}/resolve`, { take_down: takeDown, note });
+export const adminLatestListings = () => api.get("/admin/listings/latest");
+export const adminTakenDown = () => api.get("/admin/listings/taken-down");
+export const adminReports = (closed = false) => api.get("/admin/reports", { params: { closed } });
+export const adminResolveReport = (id, takeDown, reply) => api.post(`/admin/reports/${id}/resolve`, { take_down: takeDown, reply });
 export const adminListAgents = () => api.get("/admin/agents");
 export const adminAddAgent = (payload) => api.post("/admin/agents", payload);
 export const adminDeleteAgent = (agentId, reassignToAgentId) =>

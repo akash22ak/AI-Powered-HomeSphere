@@ -4,6 +4,7 @@ import { ImagePlus, Pencil, Plus, Sparkles, X } from "lucide-react";
 import * as api from "../api/client";
 import { BASIC, LIFESTYLE } from "../amenities";
 import Badge from "../components/Badge";
+import MyReports from "../components/MyReports";
 import PriceGuide from "../components/PriceGuide";
 
 const MAX_PHOTOS = 10;
@@ -64,6 +65,8 @@ const isOpen = (p) => p.status === "available" || p.status === "held";
 // The seller has to say whether it is still available.
 const isAsked = (p) => isOpen(p) && (p.review_status === "expired" || (p.review_status === "live" && p.reminded_at != null));
 
+const isDown = (p) => isOpen(p) && ["withdrawn", "taken_down"].includes(p.review_status);
+
 export default function SellerDashboard() {
   const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -119,6 +122,19 @@ export default function SellerDashboard() {
     return <ListingForm listing={editing === "new" ? null : editing} onSaved={handleSaved} onCancel={() => { setEditing(null); load(); }} />;
   }
 
+  const current = listings.filter((p) => isOpen(p) && !isDown(p)).toSorted((a, b) => isAsked(b) - isAsked(a));
+  const takenDown = listings.filter(isDown).toSorted((a, b) => new Date(b.taken_down_at) - new Date(a.taken_down_at));
+  const closed = listings.filter((p) => !isOpen(p));
+  const card = (p) => (
+    <ListingCard
+      key={p.property_id}
+      listing={p}
+      onEdit={() => { setMessage({ type: "", text: "" }); setEditing(p); }}
+      onRun={run}
+      onWithdraw={() => handleWithdraw(p)}
+    />
+  );
+
   return (
     <div className="max-w-4xl mx-auto px-6 py-10">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
@@ -138,49 +154,84 @@ export default function SellerDashboard() {
         <p className={`text-sm mb-4 ${message.type === "error" ? "text-rose-600" : "text-emerald-600"}`}>{message.text}</p>
       )}
 
+      <section className="mb-10">
+        <h2 className="font-display font-bold text-slate-800 mb-3">Property Taken Down ({takenDown.length})</h2>
+        <div className="space-y-4">
+          {takenDown.map(card)}
+          {takenDown.length === 0 && <p className="text-slate-400 text-sm">None of your properties is taken down.</p>}
+        </div>
+      </section>
+
+      <h2 className="font-display font-bold text-slate-800 mb-3">Your Properties ({current.length})</h2>
       <div className="space-y-4">
-        {listings.toSorted((a, b) => isAsked(b) - isAsked(a)).map((p) => {
-          const open = isOpen(p);
-          const canRelist = p.review_status === "withdrawn" || p.review_status === "rejected";
-          return (
-            <div key={p.property_id} className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap sm:flex-nowrap gap-4">
-              <div className="w-28 h-20 shrink-0 rounded-lg overflow-hidden bg-slate-100 flex items-center justify-center text-xs text-slate-400">
-                {p.photos[0] ? <img src={api.photoUrl(p.photos[0])} alt="" className="w-full h-full object-cover" /> : "No photos"}
-              </div>
-              <div className="flex-1 min-w-0">
-                <Link to={`/property/${p.property_id}`} className="font-semibold text-slate-800 hover:underline">{api.propertyTitle(p)}</Link>
-                <p className="text-sm text-slate-500">
-                  {api.priceText(p)} · For {p.listing_type}{open && ` · ${p.open_leads} call request(s) open`}
-                </p>
-                <div className="mt-2"><Badge status={open ? p.review_status : p.status} /></div>
-                {p.review_note && <p className="mt-2 text-sm text-rose-700 bg-rose-50 rounded-lg px-3 py-2">Admin's note: {p.review_note}</p>}
-                {isAsked(p) && (
-                  <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-amber-900 bg-amber-50 rounded-lg px-3 py-2">
-                    <span className="flex-1 min-w-48">
-                      {p.review_status === "expired" ? "Hidden from buyers, as you didn't confirm it's still available." : `Is this still available? Confirm by ${api.formatDate(new Date(p.reminded_at).getTime() + 7 * 864e5)}, or it will be hidden.`}
-                    </span>
-                    <button onClick={() => run(() => api.confirmListing(p.property_id), "Thanks. Your listing stays on the site for another 30 days.")} className="px-3 py-1.5 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700 transition">
-                      Still available
-                    </button>
-                  </div>
-                )}
-              </div>
-              {open && (
-                <div className="flex sm:flex-col gap-2 shrink-0">
-                  <SmallButton onClick={() => { setMessage({ type: "", text: "" }); setEditing(p); }}><Pencil className="w-4 h-4" /> Edit</SmallButton>
-                  {canRelist && (
-                    <SmallButton onClick={() => run(() => api.relistListing(p.property_id), "Sent for approval.")}>
-                      {p.review_status === "withdrawn" ? "List again" : "Resubmit"}
-                    </SmallButton>
-                  )}
-                  {p.review_status !== "withdrawn" && <SmallButton onClick={() => handleWithdraw(p)}>Take down</SmallButton>}
-                </div>
-              )}
-            </div>
-          );
-        })}
-        {listings.length === 0 && <p className="text-slate-400 text-sm">You haven't posted anything yet.</p>}
+        {current.map(card)}
+        {current.length === 0 && <p className="text-slate-400 text-sm">You have nothing on the site right now.</p>}
       </div>
+
+      <section className="mt-10">
+        <h2 className="font-display font-bold text-slate-800 mb-3">Sold and Rented ({closed.length})</h2>
+        <div className="space-y-4">
+          {closed.map(card)}
+          {closed.length === 0 && <p className="text-slate-400 text-sm">Nothing sold or rented yet.</p>}
+        </div>
+      </section>
+
+      <MyReports />
+    </div>
+  );
+}
+
+function ListingCard({ listing: p, onEdit, onRun, onWithdraw }) {
+  const open = isOpen(p);
+  const down = isDown(p);
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap sm:flex-nowrap gap-4">
+      <div className="w-28 h-20 shrink-0 rounded-lg overflow-hidden bg-slate-100 flex items-center justify-center text-xs text-slate-400">
+        {p.photos[0] ? <img src={api.photoUrl(p.photos[0])} alt="" className="w-full h-full object-cover" /> : "No photos"}
+      </div>
+      <div className="flex-1 min-w-0">
+        <Link to={`/property/${p.property_id}`} className="font-semibold text-slate-800 hover:underline">{api.propertyTitle(p)}</Link>
+        <p className="text-sm text-slate-500">
+          {api.priceText(p)} · For {p.listing_type}{open && ` · ${p.open_leads} call request(s) open`}
+        </p>
+        <p className="text-xs text-slate-400">
+          Posted {api.formatDate(p.created_at)} · Agent: {p.agent ? [p.agent.name, p.agent.phone].filter(Boolean).join(", ") : "not chosen yet"}
+        </p>
+        <div className="mt-2"><Badge status={open ? p.review_status : p.status} /></div>
+        {p.deal && (
+          <p className="mt-2 text-sm text-emerald-800 bg-emerald-50 rounded-lg px-3 py-2">
+            {p.listing_type === "sale" ? "Sold" : "Rented"} to {p.deal.buyer_name || "a buyer"} for ₹{api.formatINR(p.deal.final_price)}
+            {p.listing_type === "rent" && "/mo"} on {api.formatDate(p.deal.transaction_date)}
+          </p>
+        )}
+        {(down || p.review_note) && (
+          <p className="mt-2 text-sm text-rose-700 bg-rose-50 rounded-lg px-3 py-2">
+            {down && `Taken down ${p.review_status === "taken_down" ? "after a report" : "by you"}${p.taken_down_at ? ` on ${api.formatDate(p.taken_down_at)}` : ""}. `}
+            {p.review_note && `Admin's note: ${p.review_note}`}
+          </p>
+        )}
+        {isAsked(p) && (
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-amber-900 bg-amber-50 rounded-lg px-3 py-2">
+            <span className="flex-1 min-w-48">
+              {p.review_status === "expired" ? "Hidden from buyers, as you didn't confirm it's still available." : `Is this still available? Confirm by ${api.formatDate(new Date(p.reminded_at).getTime() + 7 * 864e5)}, or it will be hidden.`}
+            </span>
+            <button onClick={() => onRun(() => api.confirmListing(p.property_id), "Thanks. Your listing stays on the site for another 30 days.")} className="px-3 py-1.5 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700 transition">
+              Still available
+            </button>
+          </div>
+        )}
+      </div>
+      {open && (
+        <div className="flex sm:flex-col gap-2 shrink-0">
+          <SmallButton onClick={onEdit}><Pencil className="w-4 h-4" /> Edit</SmallButton>
+          {(down || p.review_status === "rejected") && (
+            <SmallButton onClick={() => onRun(() => api.relistListing(p.property_id), "Sent for approval.")}>
+              {p.review_status === "withdrawn" ? "List again" : "Resubmit"}
+            </SmallButton>
+          )}
+          {!down && <SmallButton onClick={onWithdraw}>Take down</SmallButton>}
+        </div>
+      )}
     </div>
   );
 }

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, joinedload
 from .. import ai, matching, models, schemas, auth
 from ..database import get_db
 from ..notify import notify, notify_admins, title
+from .agent_router import assign_unassigned_listings
 
 router = APIRouter(prefix="/properties", tags=["properties"])
 
@@ -18,7 +19,7 @@ def create_property(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(auth.require_role(models.UserRole.seller)),
 ):
-    """Starts out waiting for an admin; it gets an agent once it is approved."""
+    """Gets an agent straight away, and goes live once an admin approves it."""
     prop = models.Property(
         owner_id=current_user.user_id,
         **payload.model_dump(exclude={"sale_detail", "rental_detail"}),
@@ -31,7 +32,11 @@ def create_property(
     else:
         db.add(models.RentalDetail(property_id=prop.property_id, **payload.rental_detail.model_dump()))
 
+    assign_unassigned_listings(db)
+    db.flush()
     notify_admins(db, tasks, f"New listing to approve: {title(prop)}.")
+    notify(db, tasks, [a.agent_id for a in prop.agent_assignments],
+           f"New listing for you: {title(prop)}. It goes live once an admin approves it.", "/dashboard/agent")
     db.commit()
     db.refresh(prop)
     return prop
@@ -141,6 +146,15 @@ def list_cities(db: Session = Depends(get_db)):
         .order_by(func.count().desc(), models.Property.city)
     )
     return [city for (city,) in rows]
+
+
+@router.get("/my-reports", response_model=List[schemas.MyReportOut])
+def my_reports(db: Session = Depends(get_db), current_user: models.User = Depends(auth.get_current_user)):
+    """What this user reported, and what an admin replied."""
+    R = models.ListingReport
+    return (
+        db.query(R).options(joinedload(R.property)).filter(R.user_id == current_user.user_id).order_by(R.report_id.desc()).all()
+    )
 
 
 @router.get("/{property_id}", response_model=schemas.PropertyOut)

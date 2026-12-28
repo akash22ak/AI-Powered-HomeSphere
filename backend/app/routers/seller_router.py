@@ -9,7 +9,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
 from PIL import Image, ImageOps
 from sqlalchemy import func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .. import models, schemas, auth
 from ..database import get_db
@@ -45,7 +45,7 @@ def _send_for_review(prop: models.Property, db: Session, tasks: BackgroundTasks)
     if prop.review_status != Review.pending:
         notify_admins(db, tasks, f"Listing to approve again: {title(prop)}.")
     prop.review_status = Review.pending
-    prop.review_note = None
+    prop.review_note = prop.taken_down_at = None
 
 
 def _changed(prop: models.Property, db: Session, tasks: BackgroundTasks) -> None:
@@ -69,8 +69,13 @@ def _with_leads(props: List[models.Property], db: Session) -> List[schemas.Selle
         .group_by(models.Interest.property_id)
         .all()
     )
+    T = models.Transaction
+    deals = {t.property_id: t for t in db.query(T).join(T.property).filter(models.Property.owner_id.in_({p.owner_id for p in props}))}
     return [
-        schemas.SellerPropertyOut.model_validate(p).model_copy(update={"open_leads": counts.get(p.property_id, 0)})
+        schemas.SellerPropertyOut.model_validate(p).model_copy(update={
+            "open_leads": counts.get(p.property_id, 0),
+            "deal": schemas.SellerDealOut.model_validate(deals[p.property_id]) if p.property_id in deals else None,
+        })
         for p in props
     ]
 
@@ -79,7 +84,11 @@ def _with_leads(props: List[models.Property], db: Session) -> List[schemas.Selle
 def my_listings(db: Session = Depends(get_db), current_user: models.User = Depends(seller_only)):
     props = (
         db.query(models.Property)
-        .options(joinedload(models.Property.sale_detail), joinedload(models.Property.rental_detail))
+        .options(
+            joinedload(models.Property.sale_detail),
+            joinedload(models.Property.rental_detail),
+            selectinload(models.Property.agent_assignments).joinedload(models.AgentAssignment.agent),
+        )
         .filter(models.Property.owner_id == current_user.user_id)
         .order_by(models.Property.created_at.desc(), models.Property.property_id.desc())
         .all()
@@ -115,7 +124,7 @@ def edit_listing(
         apply(prop.rental_detail, payload.rental_detail.model_dump())
 
     price_fields = {"sale_price", "price_per_sqft", "monthly_rent", "security_deposit"}
-    if prop.review_status == Review.rejected or changed - price_fields:
+    if prop.review_status in (Review.rejected, Review.taken_down) or changed - price_fields:
         _changed(prop, db, tasks)
     elif prop.review_status == Review.expired:
         prop.review_status = Review.live
@@ -141,13 +150,17 @@ def withdraw_listing(
 ):
     """Takes the listing down and turns away the buyers still waiting on it."""
     prop = _my_listing(property_id, db, current_user)
+    if prop.review_status in (Review.withdrawn, Review.taken_down):
+        raise HTTPException(status_code=400, detail="This listing is already taken down")
     prop.review_status = Review.withdrawn
     prop.review_note = None
+    prop.taken_down_at = datetime.utcnow()
     waiting = [lead for lead in prop.interests if lead.status in OPEN_LEAD]
     for lead in waiting:
         reject_lead(lead, "Listing taken down by the seller")
     notify(db, tasks, [lead.buyer_id for lead in waiting], f"The {title(prop)} you asked about is no longer available.",
            f"/browse?q={quote(prop.city)}")
+    notify(db, tasks, [a.agent_id for a in prop.agent_assignments], f"The seller took down the {title(prop)}.", "/dashboard/agent")
     return _saved(prop, db)
 
 
@@ -156,7 +169,7 @@ def relist_listing(
     property_id: int, tasks: BackgroundTasks, db: Session = Depends(get_db), current_user: models.User = Depends(seller_only)
 ):
     prop = _my_listing(property_id, db, current_user)
-    if prop.review_status not in (Review.withdrawn, Review.rejected):
+    if prop.review_status not in (Review.withdrawn, Review.rejected, Review.taken_down):
         raise HTTPException(status_code=400, detail="This listing is already live or waiting for approval")
     _send_for_review(prop, db, tasks)
     return _saved(prop, db)

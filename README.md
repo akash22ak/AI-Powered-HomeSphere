@@ -36,8 +36,8 @@ the price range. The backend window says at startup whether the AI is on, and if
 ## What's included
 - Role-based auth (buyer / seller / agent / admin) with hashed passwords + JWT.
   Buyers and sellers sign up themselves; agents are added by an admin.
-- An admin approves each listing before it goes live. It then goes automatically
-  to the agent with the fewest open listings. Edits other than price need
+- A new listing goes automatically to the agent with the fewest open listings, and
+  goes live once an admin approves it. Edits other than price need
   approval again.
 - Listing photos (up to 10), stored in `backend/uploads/` or wherever
   `UPLOAD_DIR` points. They are resized and stripped of metadata such as location.
@@ -55,7 +55,11 @@ the price range. The backend window says at startup whether the AI is on, and if
   every other device.
 - After 30 days a seller is asked whether a home is still available; a week later an
   unanswered listing is hidden until they confirm. The backend checks this every hour.
-- Anyone logged in can report a listing; an admin dismisses the report or takes the listing down.
+- Anyone logged in can report a listing; an admin keeps it or takes it down, with a reply. If it
+  stays, only the person who reported it sees the reply. If it is taken down, the seller, the agent
+  and the buyers concerned see it too. Admins keep a history of every report.
+- Taken-down properties and closed deals are listed for the seller, the agent and admins, and
+  deals for the buyer.
 - EMI, stamp duty and move-in costs on each property page, and sharing on WhatsApp.
 - Separate `sale_details` / `rental_details` tables (rent and sale are modeled
   as genuinely different flows, not one flag on a shared price column).
