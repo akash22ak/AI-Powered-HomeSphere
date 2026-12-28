@@ -62,11 +62,18 @@ the price range. The backend window says at startup whether the AI is on, and if
   and the buyers concerned see it too. Admins keep a history of every report.
 - Taken-down properties and closed deals are listed for the seller, the agent and admins, and
   deals for the buyer.
+- Buyers can save a search and get an alert, in the bell and by email, the first time a new listing
+  that fits it goes live.
+- Admins can block a buyer or seller, with a reason the person sees. They are logged out at once; a
+  seller's open listings are taken down and a buyer's open requests are closed. Unblocking lets them
+  log in again, but listings need a new approval.
+- After 10 wrong passwords for an account from one address, logging in waits 15 minutes or for a
+  password reset. Capitals in an email address don't matter.
 - EMI, stamp duty and move-in costs on each property page, and sharing on WhatsApp.
 - Separate `sale_details` / `rental_details` tables (rent and sale are modeled
   as genuinely different flows, not one flag on a shared price column).
-- Structured property search/filter (city, locality, BHK, listing type, price range),
-  with sorting and pages.
+- Structured property search/filter (city, locality, BHK, listing type, price range, area, furnishing,
+  possession, amenities, no brokerage, with photos), with sorting and pages.
 - Buyer "Request Call" flow: saves a name and number for the listing's agent.
   Visitors are sent to log in and brought back to the same property.
 - Agent dashboard: managed properties, call requests, closed deals, finalize a deal
@@ -94,6 +101,7 @@ homesphere/
 │   │   ├── ai.py              # the only code that calls Ollama
 │   │   ├── search_words.py    # a search in words → checked filters
 │   │   ├── matching.py        # search by meaning
+│   │   ├── listing_search.py  # the search filters, and alerts for saved searches
 │   │   ├── notify.py          # the bell and its emails
 │   │   ├── mailer.py          # sends email
 │   │   ├── freshness.py       # asks sellers whether old listings are still available
@@ -162,7 +170,7 @@ buyer1@homesphere.dev / password123
 ```bash
 # Backend
 # First: cp .env.example .env, then set JWT_SECRET_KEY in it to a random value.
-# DATABASE_URL is read from the same file.
+# DATABASE_URL is read from the same file. Needs Python 3.11 to 3.13.
 cd backend
 python -m venv .venv
 source .venv/bin/activate       # Windows: .venv\Scripts\activate

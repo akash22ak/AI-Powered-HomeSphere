@@ -3,9 +3,9 @@ import os
 from datetime import datetime, timedelta
 from typing import Optional
 
+import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError, jwt
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 
@@ -54,7 +54,7 @@ def user_from_token(token: str, db: Session, use: Optional[str] = None) -> Optio
     """The active user a token belongs to, or None if it is invalid, too old or for another use."""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-    except JWTError:
+    except jwt.PyJWTError:
         return None
     if payload.get("sub") is None or payload.get("use") != use:
         return None

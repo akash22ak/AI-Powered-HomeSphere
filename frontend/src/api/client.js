@@ -121,12 +121,9 @@ export const notifications = () => api.get("/notifications");
 export const markNotificationsRead = (upTo) => api.post("/notifications/read", null, { params: { up_to: upTo } });
 
 // ---------- Properties ----------
-export const searchProperties = (params) => {
-  const cleaned = Object.fromEntries(
-    Object.entries(params).filter(([, v]) => v !== "" && v !== null && v !== undefined && v !== "any")
-  );
-  return api.get("/properties", { params: cleaned });
-};
+const given = (filters) =>
+  Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== "" && v !== null && v !== undefined && v !== "any"));
+export const searchProperties = (params) => api.get("/properties", { params: given(params) });
 export const listCities = () => api.get("/properties/cities");
 export const getProperty = (id) => api.get(`/properties/${id}`);
 export const similarProperties = (id) => api.get(`/properties/${id}/similar`);
@@ -170,6 +167,9 @@ export const uploadPhotos = (id, files) => {
 export const deletePhoto = (id, photoId) => api.delete(`/seller/properties/${id}/photos/${photoId}`);
 
 // ---------- Buyer ----------
+export const savedSearches = () => api.get("/buyer/searches");
+export const saveSearch = (filters) => api.post("/buyer/searches", given(filters));
+export const deleteSearch = (id) => api.delete(`/buyer/searches/${id}`);
 export const buyerShortlist = () => api.get("/buyer/shortlist");
 export const addToShortlist = (propertyId) => api.put(`/buyer/shortlist/${propertyId}`);
 export const removeFromShortlist = (propertyId) => api.delete(`/buyer/shortlist/${propertyId}`);
@@ -199,6 +199,9 @@ export const adminListAgents = () => api.get("/admin/agents");
 export const adminAddAgent = (payload) => api.post("/admin/agents", payload);
 export const adminDeleteAgent = (agentId, reassignToAgentId) =>
   api.delete(`/admin/agents/${agentId}`, { params: { reassign_to_agent_id: reassignToAgentId } });
+export const adminUsers = (q, blocked) => api.get("/admin/users", { params: { q, blocked } });
+export const adminBlockUser = (id, reason) => api.post(`/admin/users/${id}/block`, { reason });
+export const adminUnblockUser = (id) => api.post(`/admin/users/${id}/unblock`);
 export const adminAllTransactions = () => api.get("/admin/transactions");
 
 export default api;

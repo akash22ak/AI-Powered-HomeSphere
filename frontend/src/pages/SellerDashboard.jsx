@@ -206,7 +206,7 @@ function ListingCard({ listing: p, onEdit, onRun, onWithdraw }) {
         )}
         {(down || p.review_note) && (
           <p className="mt-2 text-sm text-rose-700 bg-rose-50 rounded-lg px-3 py-2">
-            {down && `Taken down ${p.review_status === "taken_down" ? "after a report" : "by you"}${p.taken_down_at ? ` on ${api.formatDate(p.taken_down_at)}` : ""}. `}
+            {down && `Taken down ${p.review_status === "taken_down" ? "by an admin" : "by you"}${p.taken_down_at ? ` on ${api.formatDate(p.taken_down_at)}` : ""}. `}
             {p.review_note && `Admin's note: ${p.review_note}`}
           </p>
         )}

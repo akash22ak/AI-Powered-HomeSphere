@@ -1,13 +1,15 @@
 from datetime import datetime
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from .. import matching, models, schemas, auth
+from .. import listing_search, mailer, matching, models, schemas, auth
 from ..database import get_db
 from ..notify import notify, title
-from .agent_router import OPEN_LEAD, OPEN_LISTING, assign_unassigned_listings, rejected_leads
+from .agent_router import OPEN_LEAD, OPEN_LISTING, assign_unassigned_listings, reject_lead, rejected_leads
+from .auth_router import accounts
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -33,8 +35,7 @@ def add_agent(
 ):
     if payload.role != models.UserRole.agent:
         raise HTTPException(status_code=400, detail="role must be 'agent' for this endpoint")
-    existing = db.query(models.User).filter(models.User.email == payload.email).first()
-    if existing:
+    if accounts(db, payload.email):
         raise HTTPException(status_code=400, detail="Email already registered")
 
     agent = models.User(
@@ -157,8 +158,10 @@ def review_listing(
     if prop.review_status != models.ReviewStatus.pending:
         raise HTTPException(status_code=400, detail=f"This listing is already {prop.review_status.value}")
 
+    news = payload.approve and prop.first_live_at is None
     if payload.approve:
         prop.review_status = models.ReviewStatus.live
+        prop.first_live_at = prop.first_live_at or datetime.utcnow()
         prop.review_note = None
         prop.confirmed_at, prop.reminded_at = datetime.utcnow(), None
         assign_unassigned_listings(db)  # a listing posted while there was no agent
@@ -174,6 +177,8 @@ def review_listing(
                "/dashboard/seller")
     db.commit()
     db.refresh(prop)
+    if news:
+        tasks.add_task(listing_search.alert_buyers, property_id)
     if payload.approve:
         tasks.add_task(matching.refresh_quietly, property_id)
     return prop
@@ -210,29 +215,137 @@ def resolve_report(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     prop = report.property
-    closing = [report]
     if payload.take_down:
         if prop.status not in OPEN_LISTING:
             raise HTTPException(status_code=400, detail=f"This property is already {prop.status.value}")
-        closing = db.query(R).options(joinedload(R.user)).filter(R.property_id == prop.property_id, R.resolved_at.is_(None)).all()
-    now = datetime.utcnow()
-    for r in closing:
-        r.resolved_at, r.taken_down, r.reply = now, payload.take_down, payload.reply
-
-    outcome = "We took it down" if payload.take_down else "We checked it and it stays on the site"
-    for r in closing:
-        notify(db, tasks, [r.user_id], f"You reported the {title(prop)}. {outcome}: {payload.reply}", f"/dashboard/{r.user.role.value}")
-    if payload.take_down:
-        prop.review_status = models.ReviewStatus.taken_down
-        prop.review_note = payload.reply
-        prop.taken_down_at = now
+        _take_down(db, tasks, prop, payload.reply)
         news = f"{title(prop)} was taken down after a report: {payload.reply}"
         notify(db, tasks, [prop.owner_id], f"Your {news}", "/dashboard/seller")
         notify(db, tasks, [a.agent_id for a in prop.agent_assignments], f"The {news}", "/dashboard/agent")
-        reporters = {r.user_id for r in closing}
-        waiting = {lead.buyer_id for lead in prop.interests if lead.status in OPEN_LEAD}
-        notify(db, tasks, waiting - reporters, f"The {title(prop)} you asked about was taken down: {payload.reply}", "/dashboard/buyer")
+    else:
+        _close_report(db, tasks, report, False, payload.reply)
     db.commit()
+
+
+def _close_report(db: Session, tasks: BackgroundTasks, report: models.ListingReport, taken_down: bool, reply: str) -> None:
+    report.resolved_at, report.taken_down, report.reply = datetime.utcnow(), taken_down, reply
+    outcome = "We took it down" if taken_down else "We checked it and it stays on the site"
+    notify(db, tasks, [report.user_id], f"You reported the {title(report.property)}. {outcome}: {reply}",
+           f"/dashboard/{report.user.role.value}")
+
+
+def _take_down(db: Session, tasks: BackgroundTasks, prop: models.Property, reason: str) -> None:
+    """Also answers the open reports on it, and tells the buyers still waiting. The caller tells the seller and the agent."""
+    R = models.ListingReport
+    reports = db.query(R).options(joinedload(R.user)).filter(R.property_id == prop.property_id, R.resolved_at.is_(None)).all()
+    for report in reports:
+        _close_report(db, tasks, report, True, reason)
+    prop.review_status = models.ReviewStatus.taken_down
+    prop.review_note = reason
+    prop.taken_down_at = datetime.utcnow()
+    waiting = {lead.buyer_id for lead in prop.interests if lead.status in OPEN_LEAD} - {r.user_id for r in reports}
+    notify(db, tasks, waiting, f"The {title(prop)} you asked about was taken down: {reason}", "/dashboard/buyer")
+
+
+# What blocking a seller takes down. Listings sent back to them aren't on the site anyway.
+UP = (models.ReviewStatus.live, models.ReviewStatus.pending, models.ReviewStatus.expired)
+
+
+def _open_listings(db: Session, owner_ids: List[int]):
+    P = models.Property
+    return db.query(P).filter(P.owner_id.in_(owner_ids), P.status.in_(OPEN_LISTING), P.review_status.in_(UP))
+
+
+def _with_listings(users: List[models.User], db: Session) -> List[schemas.AdminUserOut]:
+    P = models.Property
+    counts = dict(
+        _open_listings(db, [u.user_id for u in users]).with_entities(P.owner_id, func.count()).group_by(P.owner_id).all()
+    )
+    return [
+        schemas.AdminUserOut.model_validate(u).model_copy(update={"open_listings": counts.get(u.user_id, 0)}) for u in users
+    ]
+
+
+@router.get("/users", response_model=List[schemas.AdminUserOut])
+def find_users(
+    q: Optional[str] = None,
+    blocked: bool = False,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
+):
+    """Buyers and sellers by name, email or phone, newest first; or everyone who is blocked."""
+    U = models.User
+    query = db.query(U).filter(U.role.in_((models.UserRole.buyer, models.UserRole.seller)))
+    if blocked:
+        query = query.filter(~U.is_active)
+    if q and q.strip():
+        query = query.filter(or_(*(field.icontains(q.strip(), autoescape=True) for field in (U.name, U.email, U.phone))))
+    return _with_listings(query.order_by(U.user_id.desc()).limit(50).all(), db)
+
+
+def _buyer_or_seller(user_id: int, db: Session, active: bool) -> models.User:
+    user = db.get(models.User, user_id)
+    if not user or user.role not in (models.UserRole.buyer, models.UserRole.seller):
+        raise HTTPException(status_code=404, detail="There is no such buyer or seller")
+    if user.is_active != active:
+        raise HTTPException(status_code=400, detail=f"{user.name} is {'already blocked' if active else 'not blocked'}")
+    return user
+
+
+@router.post("/users/{user_id}/block", response_model=schemas.AdminUserOut)
+def block_user(
+    user_id: int,
+    payload: schemas.BlockUser,
+    tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
+):
+    """
+    Logs them out everywhere. A seller's listings are taken down, and a buyer's open requests are closed.
+    Finished deals and history stay.
+    """
+    user = _buyer_or_seller(user_id, db, active=True)
+    user.is_active = False
+    user.block_reason, user.blocked_at = payload.reason, datetime.utcnow()
+    db.flush()  # so the notices below skip them; they get this email instead
+    tasks.add_task(
+        mailer.send, user.email, "Your HomeSphere account is blocked",
+        f"Hi {user.name},\n\nYour account has been blocked. Reason: {payload.reason}\n\nYou can't log in, and any listings you had are taken down.\n",
+    )
+
+    listings = _open_listings(db, [user_id]).all()
+    for prop in listings:
+        _take_down(db, tasks, prop, payload.reason)
+    agents = {a.agent_id for prop in listings for a in prop.agent_assignments}
+    notify(db, tasks, agents, f"The listings of {user.name} that you look after were taken down: {payload.reason}", "/dashboard/agent")
+
+    requests = db.query(models.Interest).filter(
+        models.Interest.buyer_id == user_id, models.Interest.status.in_(OPEN_LEAD)
+    ).all()
+    for lead in requests:
+        reject_lead(lead, "The buyer's account was blocked")
+    notify(db, tasks, [lead.agent_id for lead in requests], f"The requests of {user.name} are closed, as their account was blocked.",
+           "/dashboard/agent")
+    db.commit()
+    return _with_listings([user], db)[0]
+
+
+@router.post("/users/{user_id}/unblock", response_model=schemas.AdminUserOut)
+def unblock_user(
+    user_id: int,
+    tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.admin)),
+):
+    """They can log in again. A seller's listings stay down until they send them for approval."""
+    user = _buyer_or_seller(user_id, db, active=False)
+    user.is_active = True
+    user.block_reason = user.blocked_at = None
+    db.flush()
+    extra = " To put a listing back, send it for approval from your dashboard." if user.role == models.UserRole.seller else ""
+    notify(db, tasks, [user_id], f"Your account works again.{extra}", f"/dashboard/{user.role.value}")
+    db.commit()
+    return _with_listings([user], db)[0]
 
 
 @router.get("/interests/rejected", response_model=List[schemas.AdminClosedLeadOut])

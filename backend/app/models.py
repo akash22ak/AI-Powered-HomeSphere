@@ -35,7 +35,7 @@ class ReviewStatus(str, enum.Enum):
     rejected = "rejected"    # sent back to the seller with a note
     withdrawn = "withdrawn"  # taken down by the seller
     expired = "expired"      # hidden until the seller confirms it is still available
-    taken_down = "taken_down"  # taken down by an admin after a report
+    taken_down = "taken_down"  # taken down by an admin
 
 
 class VisitStatus(str, enum.Enum):
@@ -60,8 +60,10 @@ class User(Base):
     email = Column(String(150), unique=True, nullable=False, index=True)
     phone = Column(String(20))
     password_hash = Column(String(255), nullable=False)
-    # Agents are deactivated, never deleted, so past deals keep their agent.
+    # Removed agents and blocked users are deactivated, never deleted, so past deals keep their people.
     is_active = Column(Boolean, nullable=False, default=True, server_default=true())
+    block_reason = Column(String(300))  # given by an admin; the blocked person sees it
+    blocked_at = Column(DateTime)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     properties_owned = relationship("Property", back_populates="owner", foreign_keys="Property.owner_id")
@@ -103,6 +105,7 @@ class Property(Base):
     taken_down_at = Column(DateTime)  # by the seller or an admin; empty once it is sent for approval again
     confirmed_at = Column(DateTime, default=datetime.utcnow)  # when the seller last said it is available
     reminded_at = Column(DateTime)  # when they were asked again; empty once they answer
+    first_live_at = Column(DateTime)  # buyers with a matching saved search are told once, at this moment
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -233,6 +236,16 @@ class Shortlist(Base):
 
     buyer_id = Column(Integer, ForeignKey("users.user_id"), primary_key=True)
     property_id = Column(Integer, ForeignKey("properties.property_id"), primary_key=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class SavedSearch(Base):
+    """A buyer is told when a new listing fits it."""
+    __tablename__ = "saved_searches"
+
+    search_id = Column(Integer, primary_key=True)
+    buyer_id = Column(Integer, ForeignKey("users.user_id"), nullable=False, index=True)
+    filters = Column(JSON, nullable=False)  # the ones given, as in schemas.ListingFilters
     created_at = Column(DateTime, default=datetime.utcnow)
 
 

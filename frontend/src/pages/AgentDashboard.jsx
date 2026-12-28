@@ -101,6 +101,7 @@ export default function AgentDashboard() {
         <div className="space-y-4">
           {requestsByProperty.map((requests) => {
             const property = requests[0].property;
+            const canClose = ["live", "expired"].includes(property.review_status);
             return (
               <div key={property.property_id} className="bg-white border border-slate-200 rounded-xl p-4">
                 <p className="font-semibold text-slate-800">{api.propertyTitle(property)}</p>
@@ -108,7 +109,7 @@ export default function AgentDashboard() {
                   Property #{property.property_id} · For {property.listing_type} · {requests.length} waiting
                 </p>
                 {property.taken_down_note && (
-                  <p className="mt-2 text-sm text-rose-700 bg-rose-50 rounded-lg px-3 py-2">Taken down after a report: {property.taken_down_note}</p>
+                  <p className="mt-2 text-sm text-rose-700 bg-rose-50 rounded-lg px-3 py-2">Taken down by an admin: {property.taken_down_note}</p>
                 )}
                 {requests.map((i) => (
                   <div key={i.interest_id} className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap gap-3 items-end justify-between">
@@ -136,7 +137,7 @@ export default function AgentDashboard() {
                         <button onClick={() => setRejecting(i.interest_id)} className="text-rose-600 hover:underline">Not going ahead</button>
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-3 items-end">
+                    {canClose ? <div className="flex flex-wrap gap-3 items-end">
                       <label className="text-xs text-slate-500">
                         {property.listing_type === "rent" ? "Final Monthly Rent (₹)" : "Final Sale Price (₹)"}
                         <input
@@ -153,7 +154,7 @@ export default function AgentDashboard() {
                       >
                         {finalizing === i.interest_id ? "Finalizing…" : "Finalize Deal"}
                       </button>
-                    </div>
+                    </div> : <p className="max-w-56 text-sm text-slate-500">You can close a deal here once the listing is approved again.</p>}
                     {rejecting === i.interest_id && (
                       <RejectForm
                         name={i.contact_name || "this buyer"}
@@ -166,7 +167,7 @@ export default function AgentDashboard() {
                         <span className="flex items-center gap-2 text-slate-700">
                           <CalendarClock className="w-4 h-4" /> Site visit {api.formatDateTime(i.visit_at)} · {i.visit_status}
                         </span>
-                        {i.visit_status === "requested" && (
+                        {i.visit_status === "requested" && property.review_status !== "taken_down" && (
                           <>
                             <button
                               onClick={() => update(() => api.answerVisit(i.interest_id, "confirmed"), "Visit confirmed.")}
@@ -203,7 +204,7 @@ export default function AgentDashboard() {
                 Property #{p.property_id} · Seller: {[p.owner.name, p.owner.phone].filter(Boolean).join(", ")}
               </p>
               <p className="mt-2 text-rose-700 bg-rose-50 rounded-lg px-3 py-2">
-                {p.review_status === "taken_down" ? "Taken down after a report" : "Taken down by the seller"}
+                {p.review_status === "taken_down" ? "Taken down by an admin" : "Taken down by the seller"}
                 {p.taken_down_at && ` on ${api.formatDate(p.taken_down_at)}`}{p.review_note && `. Admin's note: ${p.review_note}`}
               </p>
             </div>

@@ -6,10 +6,13 @@ from sqlalchemy.orm import Session, joinedload
 
 from .. import models, schemas, auth
 from ..database import get_db
+from ..listing_search import filtered
 from ..notify import notify, title
 from .agent_router import OPEN_LEAD
 
 router = APIRouter(prefix="/buyer", tags=["buyer"])
+
+MAX_SEARCHES = 20
 
 
 @router.get("/transactions", response_model=List[schemas.TransactionOut])
@@ -58,6 +61,8 @@ def request_visit(
         raise HTTPException(status_code=404, detail="Call request not found")
     if lead.status not in OPEN_LEAD:
         raise HTTPException(status_code=400, detail=f"This request is already {lead.status.value}")
+    if lead.property.review_status == models.ReviewStatus.taken_down:
+        raise HTTPException(status_code=400, detail="This property was taken down")
 
     now = datetime.now(timezone.utc)
     if not now < payload.visit_at <= now + timedelta(days=90):
@@ -69,6 +74,49 @@ def request_visit(
            "Please confirm the time.", "/dashboard/agent")
     db.commit()
     return lead
+
+
+@router.get("/searches", response_model=List[schemas.SavedSearchOut])
+def my_searches(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.buyer)),
+):
+    S = models.SavedSearch
+    return db.query(S).filter(S.buyer_id == current_user.user_id).order_by(S.search_id.desc()).all()
+
+
+@router.post("/searches", response_model=schemas.SavedSearchOut, status_code=status.HTTP_201_CREATED)
+def save_search(
+    payload: schemas.ListingFilters,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.buyer)),
+):
+    """From now on the buyer is told when a new listing fits it."""
+    filtered(db, payload)  # refuses what a search would refuse
+    filters = payload.model_dump(mode="json", exclude_defaults=True)
+    if not filters.keys() - {"listing_type"}:
+        raise HTTPException(status_code=400, detail="Choose at least a place, a type or a budget first")
+    mine = my_searches(db, current_user)
+    if any(s.filters == filters for s in mine):
+        raise HTTPException(status_code=400, detail="You have already saved this search")
+    if len(mine) >= MAX_SEARCHES:
+        raise HTTPException(status_code=400, detail=f"You can save up to {MAX_SEARCHES} searches. Remove one from your dashboard first.")
+    search = models.SavedSearch(buyer_id=current_user.user_id, filters=filters)
+    db.add(search)
+    db.commit()
+    return search
+
+
+@router.delete("/searches/{search_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_search(
+    search_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.require_role(models.UserRole.buyer)),
+):
+    db.query(models.SavedSearch).filter(
+        models.SavedSearch.buyer_id == current_user.user_id, models.SavedSearch.search_id == search_id
+    ).delete()
+    db.commit()
 
 
 @router.get("/shortlist", response_model=List[schemas.PropertyOut])

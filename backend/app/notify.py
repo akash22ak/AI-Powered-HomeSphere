@@ -25,6 +25,13 @@ def notify_admins(db: Session, tasks: BackgroundTasks, text: str) -> None:
     notify(db, tasks, [i for (i,) in admins], text, "/dashboard/admin")
 
 
+def rupees(amount: float) -> str:
+    for size, name in ((1e7, "crore"), (1e5, "lakh")):
+        if amount >= size:
+            return f"₹{amount / size:.4g} {name}"
+    return f"₹{amount:.0f}"
+
+
 def title(prop: models.Property) -> str:
     """"2 BHK villa in Wakad, Pune", worded as on the site."""
     kind = (prop.property_type or "property").replace("_", " ")

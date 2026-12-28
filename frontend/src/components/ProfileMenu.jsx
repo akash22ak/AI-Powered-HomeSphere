@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "react-router-dom";
-import { ChevronDown, KeyRound, LogOut, Trash2, UserPen, UserPlus, UserRound } from "lucide-react";
+import { Ban, ChevronDown, KeyRound, LogOut, Trash2, UserPen, UserPlus, UserRound } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import useDropdown from "../useDropdown";
 
@@ -16,7 +16,7 @@ export default function ProfileMenu({ className }) {
   const item = "flex items-center gap-3 w-full px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50";
   const links = [
     ["/account", "Edit profile", UserPen],
-    ...(user.role === "admin" ? [["/admin/agents/add", "Add new agent", UserPlus], ["/admin/agents/remove", "Remove an agent", Trash2]] : []),
+    ...(user.role === "admin" ? [["/admin/agents/add", "Add new agent", UserPlus], ["/admin/agents/remove", "Remove an agent", Trash2], ["/admin/users", "Block a user", Ban]] : []),
     ["/account/password", "Change password", KeyRound],
   ];
 

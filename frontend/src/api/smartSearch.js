@@ -1,5 +1,8 @@
 import * as api from "./client";
 
+// Filters that go by the same name in the answer and on the page.
+const SAME = ["property_type", "sort", "furnishing", "possession", "no_brokerage"];
+
 // Turns what someone typed, a place or a sentence, into the filters that /browse keeps in its URL.
 // `chosen` holds the filters already picked on the page; what the text says wins over them.
 // Returns { filters, state }; `state` lets Browse say how the text was read.
@@ -15,7 +18,7 @@ export async function smartSearch(text, chosen = {}) {
   } catch {
     // Fall through to a plain place search.
   }
-  const understood = ["city", "locality", "property_type", "bhk", "price_min", "price_max", "sort"].some((key) => read[key]) || read.wishes?.length > 0
+  const understood = ["city", "locality", "bhk", "price_min", "price_max", ...SAME].some((key) => read[key]) || read.wishes?.length > 0
     || (read.listing_type && read.listing_type !== filters.listing_type);
   if (!understood) return { filters: { ...filters, q: text }, state: null };
 
@@ -25,6 +28,7 @@ export async function smartSearch(text, chosen = {}) {
   if (switched) {
     delete filters.price_min;
     delete filters.price_max;
+    delete filters.furnishing;
   }
   if (read.price_min || read.price_max) {
     filters.price_min = read.price_min ?? "";
@@ -32,7 +36,7 @@ export async function smartSearch(text, chosen = {}) {
   }
   const q = [read.locality, read.city].filter(Boolean).join(", ");
   if (q) filters.q = q;
-  for (const key of ["listing_type", "property_type", "sort"]) {
+  for (const key of ["listing_type", ...SAME]) {
     if (read[key]) filters[key] = read[key];
   }
   if (read.bhk) filters.bhk = read.bhk >= 5 ? "5+" : `${read.bhk}${read.bhk_or_more ? "+" : ""}`;
@@ -42,6 +46,6 @@ export async function smartSearch(text, chosen = {}) {
     filters.like = read.wishes.join(", ");
     if (!read.sort) filters.sort = "match";
   }
-  const onlyPlace = q && !note && !read.wishes.length && !["property_type", "bhk", "price_min", "price_max", "sort"].some((key) => read[key]);
+  const onlyPlace = q && !note && !read.wishes.length && !["bhk", "price_min", "price_max", ...SAME].some((key) => read[key]);
   return { filters, state: onlyPlace ? null : { asked: text, note } };
 }

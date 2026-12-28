@@ -5,6 +5,7 @@ import * as api from "../api/client";
 import Badge from "../components/Badge";
 import MyReports from "../components/MyReports";
 import PropertyCard from "../components/PropertyCard";
+import SavedSearches from "../components/SavedSearches";
 import { useShortlist } from "../context/ShortlistContext";
 
 export default function BuyerDashboard() {
@@ -35,7 +36,7 @@ export default function BuyerDashboard() {
   return (
     <div className="max-w-4xl mx-auto px-6 py-10">
       <h1 className="font-display text-2xl font-bold text-slate-800 mb-1">My Dashboard</h1>
-      <p className="text-slate-500 mb-8">Track your call requests, site visits, shortlist, completed deals and reports.</p>
+      <p className="text-slate-500 mb-8">Track your call requests, site visits, shortlist, saved searches, completed deals and reports.</p>
       {error && <p className="text-sm text-rose-600 mb-6">{error}</p>}
 
       <section className="mb-10">
@@ -73,6 +74,8 @@ export default function BuyerDashboard() {
         </div>
         {shortlist.length === 0 && <p className="text-slate-400 text-sm">Nothing saved yet — use the heart on any property.</p>}
       </section>
+
+      <SavedSearches />
 
       <section>
         <h2 className="font-display font-bold text-slate-800 mb-3">Completed Transactions</h2>

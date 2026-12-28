@@ -34,15 +34,20 @@ def _clean_phone(value: str) -> str:
 
 Name = Annotated[str, Field(max_length=120), AfterValidator(_clean_name)]
 Phone = Annotated[str, AfterValidator(_clean_phone)]
+OptionalPhone = Annotated[Optional[Phone], BeforeValidator(_blank_to_none)]
+# Capitals don't matter in an email address, so they are saved and compared in small letters.
+Email = Annotated[EmailStr, Field(max_length=150), AfterValidator(str.lower)]
+PropertyType = Literal["apartment", "villa", "independent_house", "plot"]
+Furnishing = Literal["unfurnished", "semi_furnished", "furnished"]
 
 
 # ---------- Auth / Users ----------
 
 class UserCreate(BaseModel):
     role: UserRole
-    name: str
-    email: EmailStr
-    phone: Optional[str] = None
+    name: Name
+    email: Email
+    phone: OptionalPhone = None
     password: str = Field(min_length=8)
 
 
@@ -61,13 +66,13 @@ class UserOut(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: Email
     password: str
 
 
 class ProfileUpdate(BaseModel):
     name: Name
-    phone: Annotated[Optional[Phone], BeforeValidator(_blank_to_none)] = None
+    phone: OptionalPhone = None
 
 
 class PasswordChange(BaseModel):
@@ -76,12 +81,30 @@ class PasswordChange(BaseModel):
 
 
 class ForgotPassword(BaseModel):
-    email: EmailStr
+    email: Email
 
 
 class PasswordReset(BaseModel):
     token: str
     new_password: str = Field(min_length=8)
+
+
+class BlockUser(BaseModel):
+    reason: OptionalText(300) = None
+
+    @model_validator(mode="after")
+    def reason_given(self):
+        if not self.reason:
+            raise ValueError("Give a reason")
+        return self
+
+
+class AdminUserOut(UserOut):
+    is_active: bool
+    block_reason: Optional[str] = None
+    blocked_at: Optional[UTCDateTime] = None
+    created_at: Optional[UTCDateTime] = None
+    open_listings: int = 0  # what blocking them would take down
 
 
 class Token(BaseModel):
@@ -101,7 +124,7 @@ class SaleDetailIn(BaseModel):
 class RentalDetailIn(BaseModel):
     monthly_rent: float = Field(gt=0)
     security_deposit: Optional[float] = None
-    furnishing_status: Optional[str] = None
+    furnishing_status: Annotated[Optional[Furnishing], BeforeValidator(_blank_to_none)] = None
     available_from: Optional[datetime] = None
 
 
@@ -112,7 +135,7 @@ class PropertyCreate(BaseModel):
     address: OptionalText(255) = None
     bhk: Optional[int] = Field(default=None, ge=1, le=20)
     area_sqft: Optional[float] = Field(default=None, gt=0)
-    property_type: Optional[str] = None
+    property_type: Annotated[Optional[PropertyType], BeforeValidator(_blank_to_none)] = None
     description: OptionalText(5000) = None
 
     project_name: OptionalText(150) = None
@@ -148,6 +171,7 @@ class SaleDetailOut(SaleDetailIn):
 class RentalDetailOut(RentalDetailIn):
     model_config = ConfigDict(from_attributes=True)
     monthly_rent: float
+    furnishing_status: Optional[str] = None
 
 
 class PhotoOut(BaseModel):
@@ -194,6 +218,42 @@ class PropertyOut(BaseModel):
 
     sale_detail: Optional[SaleDetailOut] = None
     rental_detail: Optional[RentalDetailOut] = None
+
+
+class ListingFilters(BaseModel):
+    """What a search can ask for, and what a buyer can save."""
+    q: OptionalText(300) = Field(default=None, description="City and/or locality, e.g. 'Whitefield, Bangalore'")
+    city: OptionalText(100) = None
+    locality: OptionalText(150) = None
+    listing_type: Optional[ListingType] = None
+    property_type: Optional[PropertyType] = None
+    bhk: Optional[int] = None
+    bhk_min: Optional[int] = None
+    price_min: Optional[float] = None
+    price_max: Optional[float] = None
+    area_min: Optional[float] = None
+    area_max: Optional[float] = None
+    furnishing: Optional[Furnishing] = Field(default=None, description="Rentals only; sales don't record it")
+    possession: Optional[Literal["ready", "under_construction"]] = None
+    amenities: OptionalText(500) = Field(default=None, description="Has all of these, e.g. 'Lift,Car Parking'")
+    no_brokerage: bool = False
+    with_photos: bool = False
+
+
+class ListingQuery(ListingFilters):
+    """The whole query string of a search."""
+    status_filter: Optional[PropertyStatus] = Field(default=PropertyStatus.available, alias="status")
+    like: Optional[str] = Field(default=None, max_length=300, description="Wishes in words, for sort=match")
+    sort: Literal["newest", "price_low", "price_high", "area", "match"] = "newest"
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=12, ge=1, le=50)
+
+
+class SavedSearchOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    search_id: int
+    filters: dict
+    created_at: UTCDateTime
 
 
 class PropertyPage(BaseModel):
@@ -477,6 +537,10 @@ class SearchReading(BaseModel):
 
 
 class SearchFilters(SearchReading):
+    # Read by the rules only.
+    furnishing: Optional[Furnishing] = None
+    possession: Optional[Literal["ready", "under_construction"]] = None
+    no_brokerage: bool = False
     note: Optional[str] = None
 
 

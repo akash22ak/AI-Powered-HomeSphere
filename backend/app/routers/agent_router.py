@@ -14,6 +14,7 @@ router = APIRouter(prefix="/agent", tags=["agent"])
 
 OPEN_LISTING = (models.PropertyStatus.available, models.PropertyStatus.held)
 WITH_AGENT = (models.ReviewStatus.pending, models.ReviewStatus.live)  # listings that need an agent
+APPROVED = (models.ReviewStatus.live, models.ReviewStatus.expired)  # hidden ones only wait for the seller
 OPEN_LEAD = (models.InterestStatus.pending, models.InterestStatus.contacted)
 
 
@@ -154,8 +155,10 @@ def answer_visit(
     lead = _my_open_lead(interest_id, db, current_user)
     if lead.visit_status is None:
         raise HTTPException(status_code=400, detail="The buyer has not asked for a visit")
-    lead.visit_status = models.VisitStatus(payload.status)
     confirmed = payload.status == models.VisitStatus.confirmed
+    if confirmed and lead.property.review_status == models.ReviewStatus.taken_down:
+        raise HTTPException(status_code=400, detail="This property was taken down")
+    lead.visit_status = models.VisitStatus(payload.status)
     notify(db, tasks, [lead.buyer_id], f"Your visit to the {title(lead.property)} is confirmed." if confirmed else
            f"The agent can't make your visit to the {title(lead.property)}. Please suggest another time.", "/dashboard/buyer")
     db.commit()
@@ -196,6 +199,8 @@ def finalize_transaction(
         raise HTTPException(status_code=403, detail="This property is not assigned to you")
     if prop.status not in OPEN_LISTING:
         raise HTTPException(status_code=400, detail=f"Property cannot be closed (status={prop.status.value})")
+    if prop.review_status not in APPROVED:
+        raise HTTPException(status_code=400, detail="This listing is taken down or waiting for approval, so a deal can't be closed on it")
 
     open_leads = (
         db.query(models.Interest)

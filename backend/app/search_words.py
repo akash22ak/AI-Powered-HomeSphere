@@ -44,6 +44,11 @@ SORTS = {
     "price_low": r"cheap(?:est)?|lowest price|(?:sabse )?sast[aei]", "newest": r"newest|latest",
     "price_high": r"most expensive|costliest", "area": r"biggest|largest",
 }
+FURNISHING = {
+    "unfurnished": r"un-?furnished", "semi_furnished": r"semi[- ]?furnished", "furnished": r"(?:fully[- ])?furnished",
+}
+READY = r"ready to move(?: in)?|ready possession"
+NO_BROKERAGE = r"(?:no|zero|without) (?:brokerage|broker)|brokerage[- ]free"
 # Cities people ask for even while there are no listings there.
 MORE_CITIES = ["Delhi", "Noida", "Gurgaon", "Chennai", "Kolkata", "Ahmedabad", "Pune", "Mumbai", "Bangalore", "Hyderabad"]
 # Words that add nothing once the rest has been read.
@@ -84,6 +89,10 @@ def _read_plainly(text: str, places: dict[str, list[str]], selected=None) -> tup
             if getattr(f, field) is None and re.search(rf"\b(?:{pattern})\b", rest):
                 setattr(f, field, value)
                 rest = re.sub(rf"\b(?:{pattern})\b", " ", rest)
+    if re.search(rf"\b(?:{READY})\b", rest):
+        f.possession, rest = "ready", re.sub(rf"\b(?:{READY})\b", " ", rest)
+    if re.search(rf"\b(?:{NO_BROKERAGE})\b", rest):
+        f.no_brokerage, rest = True, re.sub(rf"\b(?:{NO_BROKERAGE})\b", " ", rest)
     _check_bedrooms(f, text)
     rest = re.sub(BEDROOMS, " ", rest)
     amounts, rest = _money(rest)
@@ -92,9 +101,13 @@ def _read_plainly(text: str, places: dict[str, list[str]], selected=None) -> tup
     elif amounts:
         setattr(f, "price_min" if _is_minimum(text) else "price_max", amounts[0])
     _check_type(f, text, selected)
+    if f.listing_type == "rent":  # sales don't record furnishing, so there it stays a wish
+        for value, pattern in FURNISHING.items():
+            if not f.furnishing and re.search(rf"\b(?:{pattern})\b", rest):
+                f.furnishing, rest = value, re.sub(rf"\b(?:{pattern})\b", " ", rest)
 
     unread = [word for word in re.findall(r"\w+", rest) if word not in FILLER]
-    if unread and any((f.city, f.property_type, f.bhk, amounts, f.sort)):
+    if unread and any((f.city, f.property_type, f.bhk, amounts, f.sort, f.furnishing, f.possession, f.no_brokerage)):
         f.wishes = [" ".join(unread)[:80]]  # the page says when these aren't part of the results
     return f, unread
 

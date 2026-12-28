@@ -91,7 +91,7 @@ export default function AdminDashboard() {
             <Person {...p.owner} />
             <Person {...(p.agent || { name: "—" })} />
             <td className="px-4 py-3 whitespace-nowrap">
-              {p.review_status === "taken_down" ? "After a report" : "By the seller"}
+              {p.review_status === "taken_down" ? "By an admin" : "By the seller"}
               {p.taken_down_at && <span className="block text-xs text-slate-400">{api.formatDate(p.taken_down_at)}</span>}
             </td>
             <td className="px-4 py-3 min-w-40">{p.review_note || "—"}</td>
@@ -282,9 +282,10 @@ function ReportCard({ report, onDone }) {
       <p className="mt-1 text-xs text-slate-500">Reported by {user.name} ({user.email}) on {api.formatDate(report.created_at)}</p>
       {state.error && <p role="alert" className="mt-3 text-rose-600">{state.error}</p>}
       {takeDown === null ? (
-        <div className="flex gap-3 mt-4">
+        <div className="flex flex-wrap gap-3 mt-4">
           <button onClick={() => setTakeDown(false)} className="px-4 py-2 rounded-lg border border-slate-300 font-medium text-slate-600 hover:bg-slate-50 transition">Listing is fine</button>
           <button onClick={() => setTakeDown(true)} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 transition">Take down</button>
+          <Link to={`/admin/users?q=${encodeURIComponent(property.owner.email)}`} className="ml-auto self-center font-medium text-slate-500 hover:underline">Block this seller</Link>
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="mt-4 flex flex-wrap gap-3 items-end">

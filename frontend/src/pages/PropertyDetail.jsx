@@ -21,7 +21,7 @@ const NOT_PUBLIC = {
   pending: "waiting for approval",
   rejected: "waiting for the seller to make a change",
   withdrawn: "taken down by the seller",
-  taken_down: "taken down after a report",
+  taken_down: "taken down by an admin",
   expired: "hidden until the seller confirms it is still available",
 };
 

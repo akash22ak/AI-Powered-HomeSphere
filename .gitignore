@@ -1,6 +1,5 @@
 # Root & Environment files
 .env
-.env.example
 *.bat
 *.sh
 *.zip

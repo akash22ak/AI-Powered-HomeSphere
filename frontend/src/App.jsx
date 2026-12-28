@@ -14,6 +14,8 @@ import AgentDashboard from "./pages/AgentDashboard";
 import BuyerDashboard from "./pages/BuyerDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
 import { AddAgent, RemoveAgent } from "./pages/Agents";
+import Users from "./pages/Users";
+import NotFound from "./pages/NotFound";
 
 export default function App() {
   return (
@@ -32,6 +34,7 @@ export default function App() {
               <Route path="/account/password" element={<ProtectedRoute><ChangePassword /></ProtectedRoute>} />
               <Route path="/admin/agents/add" element={<ProtectedRoute role="admin"><AddAgent /></ProtectedRoute>} />
               <Route path="/admin/agents/remove" element={<ProtectedRoute role="admin"><RemoveAgent /></ProtectedRoute>} />
+              <Route path="/admin/users" element={<ProtectedRoute role="admin"><Users /></ProtectedRoute>} />
               <Route path="/browse" element={<Browse />} />
               <Route path="/property/:id" element={<PropertyDetail />} />
 
@@ -67,6 +70,7 @@ export default function App() {
                   </ProtectedRoute>
                 }
               />
+              <Route path="*" element={<NotFound />} />
             </Routes>
           </main>
         </div>

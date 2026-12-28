@@ -1,15 +1,15 @@
 import { useEffect, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
-import { Search as SearchIcon } from "lucide-react";
+import { Search as SearchIcon, SlidersHorizontal } from "lucide-react";
 import * as api from "../api/client";
 import { smartSearch } from "../api/smartSearch";
+import { BASIC, LIFESTYLE } from "../amenities";
 import PropertyCard from "../components/PropertyCard";
+import SaveSearch from "../components/SaveSearch";
+import { EMPTY, MORE, fromParams, toApi } from "../searches";
 
 const PAGE_SIZE = 12;
-const EMPTY = { listing_type: "any", property_type: "any", q: "", bhk: "any", price_min: "", price_max: "", sort: "newest", like: "" };
-
-const fromParams = (params) =>
-  Object.fromEntries(Object.entries(EMPTY).map(([key, fallback]) => [key, params.get(key) ?? fallback]));
+const AMENITIES = [...BASIC.map((a) => a.name), ...LIFESTYLE.flatMap((group) => group.names)];
 
 export default function Browse() {
   // The URL holds the active search, so links from other pages and Back both work.
@@ -18,6 +18,8 @@ export default function Browse() {
   const [filters, setFilters] = useState(() => fromParams(searchParams));
   const [results, setResults] = useState({ items: [], total: 0 });
   const like = searchParams.get("like");
+  const inUse = MORE.filter((key) => searchParams.get(key)).length;
+  const [more, setMore] = useState(inUse > 0);
   const page = Math.max(1, Number.parseInt(searchParams.get("page"), 10) || 1);
   const pages = Math.max(1, Math.ceil(results.total / PAGE_SIZE));
   const [loading, setLoading] = useState(true);
@@ -30,9 +32,8 @@ export default function Browse() {
     setFilters(current);
     setLoading(true);
     setError("");
-    const { bhk, ...rest } = current;
     api
-      .searchProperties({ ...rest, page, page_size: PAGE_SIZE, ...(bhk.endsWith("+") ? { bhk_min: Number.parseInt(bhk, 10) } : { bhk }) })
+      .searchProperties({ ...toApi(current), page, page_size: PAGE_SIZE })
       .then(({ data }) => !stale && setResults(data))
       .catch((err) => !stale && setError(api.errorMessage(err, "Search failed — please try again.")))
       .finally(() => !stale && setLoading(false));
@@ -44,8 +45,13 @@ export default function Browse() {
   // Sale prices and monthly rents aren't comparable, so price needs Buy or Rent.
   const priceDisabled = filters.listing_type === "any";
 
+  const set = (key) => (v) => setFilters({ ...filters, [key]: v });
+  const chosen = filters.amenities ? filters.amenities.split(",") : [];
+  const toggleAmenity = (name) =>
+    set("amenities")((chosen.includes(name) ? chosen.filter((a) => a !== name) : [...chosen, name]).join(","));
+
   const handleListingType = (v) =>
-    setFilters({ ...filters, listing_type: v, ...(v === "any" && { price_min: "", price_max: "", sort: filters.sort.startsWith("price") ? "newest" : filters.sort }) });
+    setFilters({ ...filters, listing_type: v, ...(v !== "rent" && { furnishing: "any" }), ...(v === "any" && { price_min: "", price_max: "", sort: filters.sort.startsWith("price") ? "newest" : filters.sort }) });
 
   // A new search starts again from page 1.
   const search = (next, state) =>
@@ -110,6 +116,54 @@ export default function Browse() {
         <Input label="Min Price" type="number" disabled={priceDisabled} value={filters.price_min} onChange={(v) => setFilters({ ...filters, price_min: v })} />
         <Input label="Max Price" type="number" disabled={priceDisabled} value={filters.price_max} onChange={(v) => setFilters({ ...filters, price_max: v })} />
 
+        <div className="sm:col-span-3 lg:col-span-5 flex flex-wrap items-center justify-between gap-3">
+          <button type="button" onClick={() => setMore(!more)} aria-expanded={more} className="flex items-center gap-2 text-sm font-medium text-brand-700 hover:underline">
+            <SlidersHorizontal className="w-4 h-4" /> {more ? "Fewer filters" : "More filters"}{inUse > 0 && ` (${inUse} in use)`}
+          </button>
+          {searchParams.size > 0 && (
+            <button type="button" onClick={() => search(EMPTY)} className="text-sm font-medium text-slate-500 hover:underline">Clear all</button>
+          )}
+        </div>
+        {more && (
+          <>
+            <Select
+              label="Furnishing"
+              value={filters.furnishing}
+              onChange={set("furnishing")}
+              disabled={filters.listing_type !== "rent"}
+              options={[["any", filters.listing_type === "rent" ? "Any" : "For Rent only"], ["furnished", "Furnished"], ["semi_furnished", "Semi-furnished"], ["unfurnished", "Unfurnished"]]}
+            />
+            <Select
+              label="Possession"
+              value={filters.possession}
+              onChange={set("possession")}
+              options={[["any", "Any"], ["ready", "Ready to move"], ["under_construction", "Under construction"]]}
+            />
+            <Input label="Min Area (sqft)" type="number" min="0" value={filters.area_min} onChange={set("area_min")} />
+            <Input label="Max Area (sqft)" type="number" min="0" value={filters.area_max} onChange={set("area_max")} />
+            <div className="flex flex-col justify-end gap-1.5 text-sm text-slate-700">
+              <Check label="No brokerage" checked={filters.no_brokerage === "true"} onChange={set("no_brokerage")} />
+              <Check label="With photos" checked={filters.with_photos === "true"} onChange={set("with_photos")} />
+            </div>
+            <fieldset className="sm:col-span-3 lg:col-span-5 text-sm">
+              <legend className="text-slate-500 mb-1.5">Amenities (homes that have all you pick)</legend>
+              <div className="flex flex-wrap gap-2">
+                {AMENITIES.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-pressed={chosen.includes(name)}
+                    onClick={() => toggleAmenity(name)}
+                    className={`px-3 py-1.5 rounded-full border transition ${chosen.includes(name) ? "bg-brand-600 border-brand-600 text-white" : "bg-white border-slate-300 text-slate-600 hover:border-brand-500"}`}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          </>
+        )}
+
         <button
           type="submit"
           disabled={reading}
@@ -138,6 +192,7 @@ export default function Browse() {
               </button>
             </p>
           )}
+          {searchParams.size > 0 && <div className="mb-4"><SaveSearch key={searchParams} filters={fromParams(searchParams)} /></div>}
           <div className="flex items-center justify-between gap-3 mb-4">
             <p className="text-sm text-slate-500">{results.total} result(s)</p>
             <label className="text-sm text-slate-500">
@@ -190,7 +245,16 @@ function PageButton(props) {
   );
 }
 
-function Input({ label, type = "text", value, onChange, disabled, placeholder, maxLength }) {
+function Check({ label, checked, onChange }) {
+  return (
+    <label className="flex items-center gap-2">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked ? "true" : "")} className="w-4 h-4 accent-brand-600" />
+      {label}
+    </label>
+  );
+}
+
+function Input({ label, type = "text", value, onChange, disabled, placeholder, maxLength, min }) {
   return (
     <label className="text-sm">
       <span className="block text-slate-500 mb-1">{label}</span>
@@ -199,6 +263,7 @@ function Input({ label, type = "text", value, onChange, disabled, placeholder, m
         value={value}
         disabled={disabled}
         maxLength={maxLength}
+        min={min}
         placeholder={disabled ? "Pick Buy or Rent" : placeholder}
         onChange={(e) => onChange(e.target.value)}
         className="w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-brand-500"
@@ -207,14 +272,15 @@ function Input({ label, type = "text", value, onChange, disabled, placeholder, m
   );
 }
 
-function Select({ label, value, onChange, options }) {
+function Select({ label, value, onChange, options, disabled }) {
   return (
     <label className="text-sm">
       <span className="block text-slate-500 mb-1">{label}</span>
       <select
         value={value}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-lg border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
+        className="w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-50 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500"
       >
         {options.map(([v, l]) => (
           <option key={v} value={v}>{l}</option>

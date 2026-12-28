@@ -113,7 +113,7 @@ def add_similar_listings(db, sellers):
                         owner_id=rng.choice(seller_ids), listing_type=listing_type, city=city, locality=locality,
                         address=f"{rng.randint(1, 999)}, {locality}, {city}", bhk=bhk,
                         area_sqft=rng.randint(*AREAS[bhk]), property_type=ptype,
-                        review_status=models.ReviewStatus.live,
+                        review_status=models.ReviewStatus.live, first_live_at=datetime.utcnow(),
                         created_at=datetime.utcnow() - timedelta(days=rng.randint(1, 60)),
                         description=f"{bhk} BHK {ptype.replace('_', ' ')} in {locality}, {city}. {SIMILAR_TEXT} {SEED_TEXT}",
                     )
@@ -247,7 +247,7 @@ def main():
                     bhk=bhk,
                     area_sqft=area,
                     property_type=ptype,
-                    review_status=models.ReviewStatus.live,
+                    review_status=models.ReviewStatus.live, first_live_at=datetime.utcnow(),
                     description=(
                         f"Spacious {bhk}BHK {ptype.replace('_', ' ')} in {locality}, {city}. "
                         f"{SEED_TEXT}"

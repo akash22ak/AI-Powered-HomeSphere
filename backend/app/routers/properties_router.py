@@ -1,11 +1,12 @@
-from typing import Literal, Optional, List
+from typing import Annotated, Optional, List
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
-from sqlalchemy import case, func, or_
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session, joinedload
 
 from .. import ai, matching, models, schemas, auth
 from ..database import get_db
+from ..listing_search import filtered
 from ..notify import notify, notify_admins, title
 from .agent_router import assign_unassigned_listings
 
@@ -44,76 +45,32 @@ def create_property(
 
 @router.get("", response_model=schemas.PropertyPage)
 def search_properties(
-    q: Optional[str] = Query(default=None, description="City and/or locality, e.g. 'Whitefield, Bangalore'"),
-    city: Optional[str] = None,
-    locality: Optional[str] = None,
-    listing_type: Optional[models.ListingType] = None,
-    property_type: Optional[str] = None,
-    bhk: Optional[int] = None,
-    bhk_min: Optional[int] = None,
-    price_min: Optional[float] = None,
-    price_max: Optional[float] = None,
-    status_filter: Optional[models.PropertyStatus] = Query(default=models.PropertyStatus.available, alias="status"),
-    like: Optional[str] = Query(default=None, max_length=300, description="Wishes in words, for sort=match"),
-    sort: Literal["newest", "price_low", "price_high", "area", "match"] = "newest",
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=12, ge=1, le=50),
+    s: Annotated[schemas.ListingQuery, Query()],
     db: Session = Depends(get_db),
 ):
     wish = None
-    if sort == "match" and like and like.strip():
+    if s.sort == "match" and s.like and s.like.strip():
         try:
-            wish = ai.embed_wish(like.strip().lower())  # before the database is used, as it can take a while
+            wish = ai.embed_wish(s.like.strip().lower())  # before the database is used, as it can take a while
         except ai.AIUnavailable:
             pass  # newest first, and `matched` says so
 
-    # Sale prices and monthly rents aren't comparable, so a range needs a type.
-    uses_price = price_min is not None or price_max is not None or sort in ("price_low", "price_high")
-    if listing_type is None and uses_price:
+    by_price = s.sort in ("price_low", "price_high")
+    if s.listing_type is None and by_price:
         raise HTTPException(status_code=400, detail="Choose sale or rent to filter or sort by price")
 
-    query = db.query(models.Property).options(
-        joinedload(models.Property.sale_detail),
-        joinedload(models.Property.rental_detail),
-    ).filter(models.Property.review_status == models.ReviewStatus.live)
-
-    # Every word has to match somewhere in the city or locality.
-    for word in (q or "").replace(",", " ").split():
-        query = query.filter(or_(
-            models.Property.city.icontains(word, autoescape=True),
-            models.Property.locality.icontains(word, autoescape=True),
-        ))
-    if property_type:
-        query = query.filter(models.Property.property_type == property_type)
-    if city:
-        query = query.filter(models.Property.city.ilike(f"%{city}%"))
-    if locality:
-        query = query.filter(models.Property.locality.ilike(f"%{locality}%"))
-    if listing_type:
-        query = query.filter(models.Property.listing_type == listing_type)
-    if bhk:
-        query = query.filter(models.Property.bhk == bhk)
-    if bhk_min is not None:
-        query = query.filter(models.Property.bhk >= bhk_min)
-    if status_filter:
-        query = query.filter(models.Property.status == status_filter)
+    query = filtered(db, s).options(joinedload(models.Property.sale_detail), joinedload(models.Property.rental_detail))
+    if s.status_filter:
+        query = query.filter(models.Property.status == s.status_filter)
 
     order = [models.Property.created_at.desc()]
-    if uses_price:
-        # Price lives in a different table for each listing type.
-        if listing_type == models.ListingType.rent:
+    if by_price:
+        if s.listing_type == models.ListingType.rent:
             query, price = query.join(models.RentalDetail), models.RentalDetail.monthly_rent
         else:
             query, price = query.join(models.SaleDetail), models.SaleDetail.sale_price
-        if price_min is not None:
-            query = query.filter(price >= price_min)
-        if price_max is not None:
-            query = query.filter(price <= price_max)
-        if sort == "price_low":
-            order = [price.asc()]
-        elif sort == "price_high":
-            order = [price.desc()]
-    if sort == "area":
+        order = [price.asc() if s.sort == "price_low" else price.desc()]
+    elif s.sort == "area":
         order = [func.coalesce(models.Property.area_sqft, 0).desc()]
 
     total = query.count()
@@ -121,13 +78,13 @@ def search_properties(
     query = query.order_by(*order, models.Property.property_id.desc())
     if wish:
         ids = matching.rank(db, [i for (i,) in query.with_entities(models.Property.property_id)], wish)
-        page_ids = ids[(page - 1) * page_size:page * page_size]
+        page_ids = ids[(s.page - 1) * s.page_size:s.page * s.page_size]
         found = {p.property_id: p for p in query.filter(models.Property.property_id.in_(page_ids))}
         return {"items": [found[i] for i in page_ids], "total": total, "matched": True}
     items = (
         query
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        .offset((s.page - 1) * s.page_size)
+        .limit(s.page_size)
         .all()
     )
     return {"items": items, "total": total}

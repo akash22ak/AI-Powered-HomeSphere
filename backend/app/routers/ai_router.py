@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from .. import ai, auth, models, schemas
 from ..database import get_db
+from ..notify import rupees
 from ..search_words import understand
 
 router = APIRouter(prefix="/ai", tags=["ai"])
@@ -126,7 +127,7 @@ def price_guidance(
     if home.explain and ai.enabled() and ai.allow(who):
         facts = {
             "property": home.model_dump(mode="json", exclude={"property_id", "explain"}, exclude_none=True),
-            "range": {"low": _rupees(low), "middle": _rupees(mid), "high": _rupees(high)},
+            "range": {"low": rupees(low), "middle": rupees(mid), "high": rupees(high)},
             "based_on": f"{len(similar)} {basis} of a similar size",
         }
         given = json.dumps(facts, ensure_ascii=False)
@@ -178,10 +179,3 @@ def _similar_listings(db: Session, home: schemas.PriceQuestion) -> tuple[list[fl
 def _round(amount: float) -> float:
     """To three figures: a range from a handful of listings isn't more exact than that."""
     return float(f"{amount:.3g}")
-
-
-def _rupees(amount: float) -> str:
-    for size, name in ((1e7, "crore"), (1e5, "lakh")):
-        if amount >= size:
-            return f"₹{amount / size:.4g} {name}"
-    return f"₹{amount:.0f}"
