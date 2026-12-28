@@ -64,6 +64,9 @@ the price range. The backend window says at startup whether the AI is on, and if
   deals for the buyer.
 - Buyers can save a search and get an alert, in the bell and by email, the first time a new listing
   that fits it goes live.
+- Sellers see how each listing is doing: views in total and in the last 7 days, shortlists and call
+  requests. A browser counts once a day per listing; the seller, agents and admins aren't counted.
+- Buyers can compare two or three shortlisted homes side by side, on a page that can be shared.
 - Admins can block a buyer or seller, with a reason the person sees. They are logged out at once; a
   seller's open listings are taken down and a buyer's open requests are closed. Unblocking lets them
   log in again, but listings need a new approval.

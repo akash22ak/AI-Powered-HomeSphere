@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ImagePlus, Pencil, Plus, Sparkles, X } from "lucide-react";
+import { Eye, Heart, ImagePlus, Pencil, PhoneCall, Plus, Sparkles, X } from "lucide-react";
 import * as api from "../api/client";
 import { BASIC, LIFESTYLE } from "../amenities";
 import Badge from "../components/Badge";
@@ -64,6 +64,8 @@ const toPayload = (form, original) => {
 const isOpen = (p) => p.status === "available" || p.status === "held";
 // The seller has to say whether it is still available.
 const isAsked = (p) => isOpen(p) && (p.review_status === "expired" || (p.review_status === "live" && p.reminded_at != null));
+
+const count = (n, word) => `${api.formatINR(n)} ${word}${n === 1 ? "" : "s"}`;
 
 const isDown = (p) => isOpen(p) && ["withdrawn", "taken_down"].includes(p.review_status);
 
@@ -154,6 +156,8 @@ export default function SellerDashboard() {
         <p className={`text-sm mb-4 ${message.type === "error" ? "text-rose-600" : "text-emerald-600"}`}>{message.text}</p>
       )}
 
+      {current.length > 0 && <Totals listings={current} />}
+
       <section className="mb-10">
         <h2 className="font-display font-bold text-slate-800 mb-3">Property Taken Down ({takenDown.length})</h2>
         <div className="space-y-4">
@@ -181,6 +185,28 @@ export default function SellerDashboard() {
   );
 }
 
+// How buyers respond to everything that is on the site now.
+function Totals({ listings }) {
+  const sum = (key) => api.formatINR(listings.reduce((total, p) => total + p[key], 0));
+  const tiles = [
+    ["Views in the last 7 days", sum("views_week")], ["Views in total", sum("views")],
+    ["Times shortlisted", sum("shortlisted")], ["Call requests open", sum("open_leads")],
+  ];
+  return (
+    <section aria-label="How your properties are doing" className="mb-10">
+      <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {tiles.map(([label, value]) => (
+          <div key={label} className="flex flex-col-reverse bg-white border border-slate-200 rounded-xl p-4">
+            <dt className="text-sm text-slate-500">{label}</dt>
+            <dd className="text-2xl font-bold text-slate-800">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-2 text-xs text-slate-400">For the properties you have on the site now. Your own visits, agents and admins aren't counted.</p>
+    </section>
+  );
+}
+
 function ListingCard({ listing: p, onEdit, onRun, onWithdraw }) {
   const open = isOpen(p);
   const down = isDown(p);
@@ -192,12 +218,17 @@ function ListingCard({ listing: p, onEdit, onRun, onWithdraw }) {
       <div className="flex-1 min-w-0">
         <Link to={`/property/${p.property_id}`} className="font-semibold text-slate-800 hover:underline">{api.propertyTitle(p)}</Link>
         <p className="text-sm text-slate-500">
-          {api.priceText(p)} · For {p.listing_type}{open && ` · ${p.open_leads} call request(s) open`}
+          {api.priceText(p)} · For {p.listing_type}
         </p>
         <p className="text-xs text-slate-400">
           Posted {api.formatDate(p.created_at)} · Agent: {p.agent ? [p.agent.name, p.agent.phone].filter(Boolean).join(", ") : "not chosen yet"}
         </p>
         <div className="mt-2"><Badge status={open ? p.review_status : p.status} /></div>
+        <p className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-600">
+          <span className="flex items-center gap-1.5"><Eye className="w-4 h-4 text-slate-400" /> {count(p.views, "view")}{p.views > 0 && ` (${p.views_week} in the last 7 days)`}</span>
+          <span className="flex items-center gap-1.5"><Heart className="w-4 h-4 text-slate-400" /> {p.shortlisted} shortlisted</span>
+          <span className="flex items-center gap-1.5"><PhoneCall className="w-4 h-4 text-slate-400" /> {count(p.callers, "buyer")} asked for a call{open && p.open_leads > 0 && `, ${p.open_leads} open`}</span>
+        </p>
         {p.deal && (
           <p className="mt-2 text-sm text-emerald-800 bg-emerald-50 rounded-lg px-3 py-2">
             {p.listing_type === "sale" ? "Sold" : "Rented"} to {p.deal.buyer_name || "a buyer"} for ₹{api.formatINR(p.deal.final_price)}

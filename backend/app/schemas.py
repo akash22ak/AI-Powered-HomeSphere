@@ -276,6 +276,11 @@ class SellerPropertyOut(PropertyOut):
     deal: Optional[SellerDealOut] = None  # once sold or rented
     reminded_at: Optional[UTCDateTime] = None  # set while we wait for "still available"
     open_leads: int = 0
+    # How buyers respond to it.
+    views: int = 0
+    views_week: int = 0  # today and the six days before
+    shortlisted: int = 0
+    callers: int = 0  # buyers who ever asked for a call
 
 
 class ManagedListingOut(PropertyOut):

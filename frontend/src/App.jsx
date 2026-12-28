@@ -15,6 +15,7 @@ import BuyerDashboard from "./pages/BuyerDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
 import { AddAgent, RemoveAgent } from "./pages/Agents";
 import Users from "./pages/Users";
+import Compare from "./pages/Compare";
 import NotFound from "./pages/NotFound";
 
 export default function App() {
@@ -36,6 +37,7 @@ export default function App() {
               <Route path="/admin/agents/remove" element={<ProtectedRoute role="admin"><RemoveAgent /></ProtectedRoute>} />
               <Route path="/admin/users" element={<ProtectedRoute role="admin"><Users /></ProtectedRoute>} />
               <Route path="/browse" element={<Browse />} />
+              <Route path="/compare" element={<Compare />} />
               <Route path="/property/:id" element={<PropertyDetail />} />
 
               <Route

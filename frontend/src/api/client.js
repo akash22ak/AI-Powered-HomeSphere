@@ -83,7 +83,8 @@ export const propertyTitle = (p) => {
   return `${size}${type} in ${[p.locality, p.city].filter(Boolean).join(", ")}`;
 };
 
-const amountOf = (p) => (p.listing_type === "sale" ? p.sale_detail?.sale_price : p.rental_detail?.monthly_rent);
+// The price or the monthly rent, as a number.
+export const amountOf = (p) => (p.listing_type === "sale" ? p.sale_detail?.sale_price : p.rental_detail?.monthly_rent);
 
 export const priceText = (p) => {
   const amount = amountOf(p);
@@ -126,6 +127,19 @@ const given = (filters) =>
 export const searchProperties = (params) => api.get("/properties", { params: given(params) });
 export const listCities = () => api.get("/properties/cities");
 export const getProperty = (id) => api.get(`/properties/${id}`);
+// Counts once a day per browser, so reloading a page doesn't make a listing look popular.
+export const countView = (id) => {
+  const today = new Date().toDateString();
+  try {
+    const seen = JSON.parse(localStorage.getItem("hs_viewed")) || {};
+    const ids = seen.day === today ? seen.ids : [];
+    if (ids.includes(id)) return;
+    localStorage.setItem("hs_viewed", JSON.stringify({ day: today, ids: [...ids, id] }));
+  } catch {
+    return; // storage is off, so there is no way to tell a reload from a visit
+  }
+  api.post(`/properties/${id}/view`).catch(() => {});
+};
 export const similarProperties = (id) => api.get(`/properties/${id}/similar`);
 export const createProperty = (payload) => api.post("/properties", payload);
 export const myReports = () => api.get("/properties/my-reports");

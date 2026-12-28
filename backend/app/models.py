@@ -239,6 +239,15 @@ class Shortlist(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class ListingView(Base):
+    """How often a listing's page was opened on one day (UTC). Nothing about who opened it."""
+    __tablename__ = "listing_views"
+
+    property_id = Column(Integer, ForeignKey("properties.property_id"), primary_key=True)
+    day = Column(Date, primary_key=True)
+    views = Column(Integer, nullable=False)
+
+
 class SavedSearch(Base):
     """A buyer is told when a new listing fits it."""
     __tablename__ = "saved_searches"

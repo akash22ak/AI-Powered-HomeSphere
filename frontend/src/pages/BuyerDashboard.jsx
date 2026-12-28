@@ -4,8 +4,8 @@ import { CalendarClock } from "lucide-react";
 import * as api from "../api/client";
 import Badge from "../components/Badge";
 import MyReports from "../components/MyReports";
-import PropertyCard from "../components/PropertyCard";
 import SavedSearches from "../components/SavedSearches";
+import ShortlistPicker from "../components/ShortlistPicker";
 import { useShortlist } from "../context/ShortlistContext";
 
 export default function BuyerDashboard() {
@@ -67,11 +67,7 @@ export default function BuyerDashboard() {
 
       <section className="mb-10">
         <h2 className="font-display font-bold text-slate-800 mb-3">Your Shortlist ({shortlist.length})</h2>
-        <div className="grid sm:grid-cols-2 gap-5">
-          {shortlist.map((p) => (
-            <PropertyCard key={p.property_id} property={p} />
-          ))}
-        </div>
+        <ShortlistPicker properties={shortlist} />
         {shortlist.length === 0 && <p className="text-slate-400 text-sm">Nothing saved yet — use the heart on any property.</p>}
       </section>
 

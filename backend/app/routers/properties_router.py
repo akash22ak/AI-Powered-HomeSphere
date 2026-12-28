@@ -1,7 +1,9 @@
+from datetime import datetime
 from typing import Annotated, Optional, List
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import case, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from .. import ai, matching, models, schemas, auth
@@ -158,6 +160,32 @@ def similar_properties(property_id: int, db: Session = Depends(get_db)):
         .limit(8)
         .all()
     )
+
+
+@router.post("/{property_id}/view", status_code=status.HTTP_204_NO_CONTENT)
+def count_view(
+    property_id: int,
+    db: Session = Depends(get_db),
+    viewer: Optional[models.User] = Depends(auth.get_optional_user),
+):
+    """The page sends this once a day per browser. Its seller, agents and admins aren't counted."""
+    prop = db.get(models.Property, property_id)
+    if not prop or prop.review_status != models.ReviewStatus.live:
+        raise HTTPException(status_code=404, detail="Property not found")
+    if viewer and (viewer.user_id == prop.owner_id or viewer.role in (models.UserRole.agent, models.UserRole.admin)):
+        return
+    V, today = models.ListingView, datetime.utcnow().date()
+
+    def add_one() -> int:
+        return db.query(V).filter(V.property_id == property_id, V.day == today).update({V.views: V.views + 1})
+
+    if not add_one():
+        try:
+            with db.begin_nested():
+                db.add(V(property_id=property_id, day=today, views=1))
+        except IntegrityError:  # someone else opened it at the same moment
+            add_one()
+    db.commit()
 
 
 def _can_view(prop: models.Property, viewer: Optional[models.User]) -> bool:

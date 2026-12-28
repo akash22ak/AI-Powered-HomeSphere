@@ -39,7 +39,10 @@ function PropertyPage({ id }) {
     window.scrollTo(0, 0);
     api
       .getProperty(id)
-      .then(({ data }) => setProperty(data))
+      .then(({ data }) => {
+        setProperty(data);
+        if (data.review_status === "live") api.countView(id);
+      })
       .catch(() => {}) // shown as "not available" below
       .finally(() => setLoading(false));
     api.similarProperties(id).then(({ data }) => setSimilar(data)).catch(() => {});

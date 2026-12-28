@@ -1,14 +1,14 @@
 import io
 import os
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
 from PIL import Image, ImageOps
-from sqlalchemy import func
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from .. import models, schemas, auth
@@ -61,19 +61,23 @@ def _saved(prop: models.Property, db: Session) -> schemas.SellerPropertyOut:
 
 
 def _with_leads(props: List[models.Property], db: Session) -> List[schemas.SellerPropertyOut]:
-    counts = dict(
-        db.query(models.Interest.property_id, func.count())
-        .filter(
-            models.Interest.property_id.in_([p.property_id for p in props]), models.Interest.status.in_(OPEN_LEAD)
-        )
-        .group_by(models.Interest.property_id)
-        .all()
-    )
+    ids = [p.property_id for p in props]
+
+    def per_listing(model, *numbers) -> dict:
+        rows = db.query(model.property_id, *numbers).filter(model.property_id.in_(ids)).group_by(model.property_id)
+        return {property_id: values for property_id, *values in rows}
+
+    I, V, week = models.Interest, models.ListingView, datetime.utcnow().date() - timedelta(days=6)
+    leads = per_listing(I, func.sum(case((I.status.in_(OPEN_LEAD), 1), else_=0)), func.count(I.buyer_id.distinct()))
+    views = per_listing(V, func.sum(V.views), func.sum(case((V.day >= week, V.views), else_=0)))
+    hearts = per_listing(models.Shortlist, func.count())
     T = models.Transaction
     deals = {t.property_id: t for t in db.query(T).join(T.property).filter(models.Property.owner_id.in_({p.owner_id for p in props}))}
     return [
         schemas.SellerPropertyOut.model_validate(p).model_copy(update={
-            "open_leads": counts.get(p.property_id, 0),
+            **dict(zip(("open_leads", "callers"), leads.get(p.property_id, (0, 0)))),
+            **dict(zip(("views", "views_week"), views.get(p.property_id, (0, 0)))),
+            "shortlisted": hearts.get(p.property_id, (0,))[0],
             "deal": schemas.SellerDealOut.model_validate(deals[p.property_id]) if p.property_id in deals else None,
         })
         for p in props
